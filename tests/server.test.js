@@ -568,3 +568,9 @@ test('a database made before the Worker managed its tables keeps its data and ga
   assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM members').get().n, 1, 'what was there is untouched');
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'photos'").get().n, 1, 'a missing table is added');
 });
+
+test('the checked in copy of the packed files is the empty placeholder', async () => {
+  const { FILES, BUILD } = await import('../server/src/static.gen.js');
+  assert.deepEqual(Object.keys(FILES), [], 'a packed copy must never be committed; run git checkout on server/src/static.gen.js');
+  assert.equal(BUILD, 'not built');
+});
