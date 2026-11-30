@@ -1,5 +1,7 @@
 name: Deploy the portal
 
+# Dormant: GitHub Actions is disabled on this account, and Cloudflare builds from the
+# repository instead (see server/README.md). Kept in case Actions is restored.
 # Runs on every change to main, and by hand. It does nothing until the Cloudflare
 # token exists, so the repo stays green before the account is set up.
 # This repo is public, so these logs are public: nothing secret, no invite link and no
@@ -32,7 +34,6 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      SETUP_PHRASE: ${{ secrets.SETUP_PHRASE }}
     steps:
       - name: Is Cloudflare set up?
         id: ready
@@ -46,4 +47,6 @@ jobs:
           node-version: 22
       - name: Deploy
         if: steps.ready.outputs.go == 'yes'
-        run: ./server/deploy.sh
+        run: |
+          bash server/build.sh
+          cd server && npx --yes wrangler@4 deploy
