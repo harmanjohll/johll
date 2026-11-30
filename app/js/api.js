@@ -163,3 +163,33 @@ export async function alertsOff() {
 }
 
 export const alertTest = async () => (await call('POST', 'push/test')).sent;
+
+// Photos in a trip's scrapbook. Each picture is shrunk here, on the phone, to two sizes
+// before it is sent, so uploads are quick and the family's store stays small.
+async function shrink(file, max, quality) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+  if (!blob) throw new Error('That picture could not be read.');
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+export const listPhotos = async (trip) => (await call('GET', `photos?trip=${encodeURIComponent(trip)}`)).photos;
+export const removePhoto = (id) => call('POST', `photos/${id}/remove`);
+export async function addPhoto(trip, date, caption, file) {
+  let large = await shrink(file, 1400, 0.78);
+  if (large.length > 680 * 1024) large = await shrink(file, 1100, 0.7);
+  const small = await shrink(file, 420, 0.7);
+  const body = new Uint8Array(4 + small.length + large.length);
+  new DataView(body.buffer).setUint32(0, small.length);
+  body.set(small, 4);
+  body.set(large, 4 + small.length);
+  const res = await fetch(`/api/photos?trip=${encodeURIComponent(trip)}&date=${encodeURIComponent(date)}&caption=${encodeURIComponent(caption)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream' }, body });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'That picture could not be saved.');
+  return data.photo;
+}

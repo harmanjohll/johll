@@ -86,3 +86,18 @@ CREATE TABLE IF NOT EXISTS docs (
   updated_at TEXT NOT NULL,
   removed INTEGER NOT NULL DEFAULT 0
 );
+
+-- Photos for a trip's scrapbook. Each is shrunk on the phone before it is sent, and kept
+-- here in two sizes: a small one for the page and a larger one to look at.
+CREATE TABLE IF NOT EXISTS photos (
+  id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL,
+  date TEXT NOT NULL DEFAULT '',
+  caption TEXT NOT NULL DEFAULT '',
+  added_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  small BLOB NOT NULL,
+  large BLOB NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS photos_trip ON photos (trip_id, removed, date);

@@ -502,3 +502,43 @@ test('the Worker serves the app\'s files, with the right type and a check for ne
   assert.equal(get('/../server/schema.sql').status, 404);
   assert.equal(get('/index.html', {}, 'POST').status, 405);
 });
+
+// Photos in a trip's scrapbook.
+const jpeg = (n) => { const b = new Uint8Array(n); b.set([0xff, 0xd8, 0xff, 0xe0]); return b; };
+const packed = (small, large) => { const out = new Uint8Array(4 + small.length + large.length); new DataView(out.buffer).setUint32(0, small.length); out.set(small, 4); out.set(large, 4 + small.length); return out; };
+
+test('photos: only the family adds, sees and removes them, and only pictures are kept', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip(), rev: 0 } });
+  const send = async (cookie, query, bytes) => {
+    const headers = { 'content-type': 'application/octet-stream', origin: ORIGIN };
+    if (cookie) headers.cookie = `jp=${cookie}`;
+    try { const res = await handle(new Request(`${ORIGIN}/api/photos?${query}`, { method: 'POST', headers, body: bytes }), p.env, T0); return { status: res.status, data: await res.json() }; } catch (e) { if (e instanceof Refused) return { status: e.status, data: { error: e.message } }; throw e; }
+  };
+  const fetchRaw = async (cookie, path) => { try { return await handle(new Request(ORIGIN + path, { headers: cookie ? { cookie: `jp=${cookie}` } : {} }), p.env, T0); } catch (e) { if (e instanceof Refused) return { status: e.status }; throw e; } };
+  const good = packed(jpeg(2000), jpeg(50000));
+  assert.equal((await send(null, 'trip=trip-test', good)).status, 401);
+  assert.equal((await send(who.A1, 'trip=no-such-trip', good)).status, 404);
+  assert.equal((await send(who.A1, 'trip=trip-test&date=tomorrow', good)).status, 400);
+  assert.equal((await send(who.A1, 'trip=trip-test', packed(new Uint8Array(2000), jpeg(5000)))).status, 400, 'not a picture');
+  assert.equal((await send(who.A1, 'trip=trip-test', packed(jpeg(2000), jpeg(900 * 1024)))).status, 413, 'too large');
+  const added = await send(who.A1, 'trip=trip-test&date=2027-03-11&caption=By%20the%20lake', good);
+  assert.equal(added.status, 201);
+  assert.equal(added.data.photo.caption, 'By the lake');
+  const id = added.data.photo.id;
+  const list = await p.call('GET', '/api/photos?trip=trip-test', { cookie: who.K });
+  assert.deepEqual(list.data.photos, [{ id, date: '2027-03-11', caption: 'By the lake', by: 'A1' }]);
+  assert.equal((await p.call('GET', '/api/photos?trip=trip-test', {})).status, 401);
+  assert.equal((await fetchRaw(null, `/api/photos/${id}`)).status, 401, 'a stranger with the address sees nothing');
+  const small = await fetchRaw(who.K, `/api/photos/${id}`);
+  assert.equal(small.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await small.arrayBuffer()).byteLength, 2000);
+  assert.equal((await (await fetchRaw(who.K, `/api/photos/${id}/large`)).arrayBuffer()).byteLength, 50000);
+  const second = (await send(who.K, 'trip=trip-test', good)).data.photo.id;
+  assert.equal((await p.call('POST', `/api/photos/${second}/remove`, { cookie: who.A1 })).status, 403, 'a child cannot remove a parent\'s picture');
+  assert.equal((await p.call('POST', `/api/photos/${id}/remove`, { cookie: who.H })).status, 200, 'a parent can remove any');
+  assert.equal((await fetchRaw(who.K, `/api/photos/${id}`)).status, 404);
+  assert.equal(p.env.DB.raw.prepare('SELECT length(large) AS n FROM photos WHERE id = ?').get(id).n, 0, 'a removed picture is wiped, not only hidden');
+  assert.equal((await p.call('GET', '/api/photos?trip=trip-test', { cookie: who.K })).data.photos.length, 1);
+});

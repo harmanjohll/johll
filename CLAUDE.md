@@ -111,6 +111,16 @@ After a scan of the best assistants, safety apps and integrations (see `docs/res
 * **The portal's address:** `https://portal.harmanjohll-fb7.workers.dev`. The database id is in `server/wrangler.toml`; it is not a secret.
 * **The setup phrase is set by Harman in Cloudflare's dashboard** (the Worker's Variables and Secrets), never by a script that could show it.
 
+### 5.8 Decisions taken on 30 November 2026: the portal is the family's planner
+
+Harman asked to use the portal as the planner for trips, with photos. This replaces the line in 5.4 that a trip holds only the spine and links out for depth.
+
+* **A trip holds its plan.** `trip.plan` is a list of things to do; each sits on a day, or on no day yet (an idea). The time is a clock time, a part of the day, or empty. Anyone in the family adds, changes, moves or removes an item (`dayOf`, `planOn`, `ideasOf` in `app/js/engine/trips.js`; the planner in `app/js/views/trip.js`).
+* **Day by day** shows each day in order, journeys and plans together, with where the family sleeps. **Ideas** holds places and things not yet given a day.
+* **The trip is one tap from anywhere.** On Home the current trip comes first: today's plan while away, the first day's plan beforehand, and "Open the plan". The Calendar shows what a trip holds on each of its days, in the local time of the place, without copying it.
+* **Photos live in the portal's own database** (`server/src/photos.js`, table `photos`), not in Google Drive. The phone shrinks each picture to two sizes before sending; only signed in family members can see them; a removed picture is wiped. A trip holds up to 400. Originals stay on the phone. Drive is no longer needed for scrapbooks; it may return later as a place for full size originals.
+* **Not rebuilt from the old planner:** the budget tracker and the automatic scheduler that arranged activities into slots. The plan it produced was carried over as plain items.
+
 ### 5.6 Decisions taken on 30 November 2026: the reset
 
 Harman called a halt: the project had become too complicated. The definition he confirmed:

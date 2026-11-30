@@ -8,6 +8,7 @@ import { runDue } from './reminders.js';
 import * as docs from './docs.js';
 import { sendPush, publicKeyOf } from './push.js';
 import { serveFile } from './static.js';
+import * as photos from './photos.js';
 
 const COOKIE = 'jp';
 const YEAR = 31536000;
@@ -22,7 +23,9 @@ export async function handle(request, env, now = Date.now()) {
   const db = env.DB;
   // A request that changes something must come from the portal's own pages.
   if (method !== 'GET' && request.headers.get('origin') && request.headers.get('origin') !== url.origin) throw new Refused(403, 'Not from the portal.');
-  const body = method === 'POST' ? await request.json().catch(() => ({})) : {};
+  // A photo upload carries the picture itself; everything else that is sent is JSON.
+  const upload = method === 'POST' && path === '/api/photos';
+  const body = method === 'POST' && !upload ? await request.json().catch(() => ({})) : {};
 
   // fresh: nobody has joined yet, so the app offers the setup phrase instead of "ask a parent".
   if (path === '/api/health') return json({ ok: true, fresh: await auth.isFresh(db) });
@@ -77,6 +80,15 @@ export async function handle(request, env, now = Date.now()) {
     if (verb === 'cancel' && method === 'POST') { await notices.cancel(db, now, me, id); return json({ ok: true }); }
     if (verb === 'needs' && needId && method === 'POST') return json({ notice: await notices.tick(db, now, me, id, needId, Boolean(body.done)) });
   }
+  if (path === '/api/photos' && method === 'GET') return json({ photos: await photos.listPhotos(db, url.searchParams.get('trip')) });
+  if (upload) return json({ photo: await photos.addPhoto(db, now, me, url.searchParams.get('trip'), url.searchParams.get('date') || '', url.searchParams.get('caption') || '', await request.arrayBuffer()) }, 201);
+  m = path.match(/^\/api\/photos\/([0-9a-f]+)(\/large|\/remove)?$/);
+  if (m && method === 'GET' && m[2] !== '/remove') {
+    // A picture never changes once kept, so the phone may hold on to its copy.
+    return new Response(await photos.getPhoto(db, m[1], m[2] ? 'large' : 'small'), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+  }
+  if (m && method === 'POST' && m[2] === '/remove') { await photos.removePhoto(db, now, me, m[1]); return json({ ok: true }); }
+
   if (path === '/api/week' && method === 'GET') return json({ entries: await notices.listWeek(db, me, url.searchParams.get('from'), url.searchParams.get('to')) });
   if (path === '/api/events' && method === 'POST') return json({ entry: await notices.createNotice(db, now, me, body, 'event') }, 201);
   m = path.match(/^\/api\/events\/([0-9a-f]+)(\/cancel)?$/);
