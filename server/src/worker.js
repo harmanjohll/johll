@@ -7,6 +7,7 @@ import * as notices from './notices.js';
 import { runDue } from './reminders.js';
 import * as docs from './docs.js';
 import { sendPush, publicKeyOf } from './push.js';
+import { serveFile } from './static.js';
 
 const COOKIE = 'jp';
 const YEAR = 31536000;
@@ -103,7 +104,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     env = { ...env, PORTAL_ORIGIN: env.PORTAL_ORIGIN || url.origin };
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/')) return serveFile(request);
     try { return await handle(request, env); } catch (e) {
       if (e instanceof Refused) return json({ error: e.message }, e.status);
       console.error(e);

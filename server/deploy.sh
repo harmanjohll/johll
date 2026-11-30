@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
-# Deploys the portal: gathers the app's files, finds or creates the database, brings
-# its tables up to date, and publishes the Worker. Prints the portal's address last.
+# Deploys the portal: packs the app's files into the Worker, brings the database's tables
+# up to date, and publishes. This repo is public: nothing secret is ever printed here.
 set -euo pipefail
 cd "$(dirname "$0")"
 W="npx --yes wrangler@4"
 
 rm -rf public && mkdir -p public
 cp -r ../index.html ../manifest.webmanifest ../sw.js ../app public/
-
-find_db() { $W d1 list --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const d=JSON.parse(s).find(x=>x.name==='johll');console.log(d?d.uuid:'')})"; }
-id=$(find_db)
-if [ -z "$id" ]; then $W d1 create johll >/dev/null; id=$(find_db); fi
-test -n "$id"
-sed -i "s/SET_BY_DEPLOY/$id/" wrangler.toml
+node gen-static.mjs public src/static.gen.js
 
 $W d1 execute johll --remote --file schema.sql --yes >/dev/null
 $W deploy
-# The setup phrase goes straight from the secret store to the Worker; it is never printed.
+
+# The setup phrase, where the deploy has it, goes straight to the Worker; it is never printed.
 if [ -n "${SETUP_PHRASE:-}" ]; then printf '%s' "$SETUP_PHRASE" | $W secret put SETUP_PHRASE >/dev/null; fi
 
 # Alerts need a sender key pair. It is made once and kept as a secret; making a new one
@@ -28,5 +24,8 @@ if names=$($W secret list 2>/dev/null); then
     echo "Alerts: a sender key was made."
   fi
 else
-  echo "::warning::The list of secrets could not be read, so the alerts key was left alone."
+  echo "The list of secrets could not be read, so the alerts key was left alone."
 fi
+
+# Leave the checked in, empty copy in place so the working tree stays clean.
+git checkout -- src/static.gen.js 2>/dev/null || true

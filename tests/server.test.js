@@ -483,3 +483,22 @@ test('the minute job delivers a due reminder through the push service, once', as
   assert.match(got[0].body, /School hall/);
   assert.equal(got[0].why, 'Why: this is for you');
 });
+
+// The app's own files, served by the Worker itself.
+import { serveFile } from '../server/src/static.js';
+
+test('the Worker serves the app\'s files, with the right type and a check for newer copies', async () => {
+  const files = { '/index.html': ['text/html; charset=utf-8', 'abc', btoa('<p>hello</p>')], '/app/fonts/a.woff2': ['font/woff2', 'def', btoa('font')] };
+  const get = (path, headers = {}, method = 'GET') => serveFile(new Request(`https://portal.example.workers.dev${path}`, { method, headers }), files);
+  const home = get('/');
+  assert.equal(home.status, 200);
+  assert.equal(await home.text(), '<p>hello</p>');
+  assert.equal(home.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(home.headers.get('cache-control'), 'no-cache');
+  assert.equal(home.headers.get('x-frame-options'), 'DENY');
+  assert.equal(get('/index.html', { 'if-none-match': '"abc"' }).status, 304);
+  assert.equal(get('/app/fonts/a.woff2').headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal(get('/missing.js').status, 404);
+  assert.equal(get('/../server/schema.sql').status, 404);
+  assert.equal(get('/index.html', {}, 'POST').status, 405);
+});

@@ -2,18 +2,15 @@ name = "portal"
 main = "src/worker.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+preview_urls = false
 
-# The app's own files, copied here by the deploy job. The Worker runs first so that
-# /api never falls through to a file.
-[assets]
-directory = "./public"
-binding = "ASSETS"
-run_worker_first = true
+# The app's own files are packed into the Worker at deploy time (gen-static.mjs), so one
+# upload carries everything.
 
 [[d1_databases]]
 binding = "DB"
 database_name = "johll"
-database_id = "SET_BY_DEPLOY"
+database_id = "5f0ff9a4-36a5-460e-ae54-524220087e35"
 
 # Every minute: send the reminders that are due.
 [triggers]

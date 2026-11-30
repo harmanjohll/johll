@@ -102,6 +102,15 @@ After a scan of the best assistants, safety apps and integrations (see `docs/res
 * **Not yet built:** notifications when the app is closed (web push and the minute job). Until then a notice is seen when the portal is opened, and the app refreshes each minute while open.
 * **Tuesday** (Harman's personal assistant) was surveyed: it has no way to reach a phone, so nothing there replaces this work. To reuse later: its Google Cloud project, with a separate sign in client limited to Drive and Calendar. Once the portal can notify phones, Tuesday may send through the portal. The two do not share a server, a key or a sign in.
 
+### 5.7 Decisions taken on 30 November 2026: how the portal is deployed
+
+* **GitHub Actions is disabled for Harman's whole GitHub account** (the banner on the Actions tab says so; only GitHub Support can reverse it). `.github/workflows/deploy.yml` is kept but dormant.
+* **First deploys ran from a Claude Code session**, with the Cloudflare token saved as a network secret on Harman's own environment and never shown in chat. This is a stopgap.
+* **Planned before the December trip:** Cloudflare pulls from GitHub and deploys on every merge ("Connect to Git"), and the stopgap token is deleted.
+* **The Worker carries the app's own files inside itself** (`server/gen-static.mjs` packs them at deploy time; `server/src/static.js` serves them). Cloudflare's separate file upload could not be used from the session, and one upload that carries everything is simpler everywhere. The demo's sealed names file is left out of the pack.
+* **The portal's address:** `https://portal.harmanjohll-fb7.workers.dev`. The database id is in `server/wrangler.toml`; it is not a secret.
+* **The setup phrase is set by Harman in Cloudflare's dashboard** (the Worker's Variables and Secrets), never by a script that could show it.
+
 ### 5.6 Decisions taken on 30 November 2026: the reset
 
 Harman called a halt: the project had become too complicated. The definition he confirmed:
