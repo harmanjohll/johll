@@ -381,3 +381,105 @@ test('moving a calendar entry moves its reminders; cancelling stops them', async
   const n = (await p.call('POST', '/api/notices', { cookie: who.H, body: books() })).data.notice;
   assert.equal((await p.call('POST', `/api/events/${n.id}`, { cookie: who.K, body: { title: 'Hijack' } })).status, 404, 'a notice cannot be edited as a calendar entry');
 });
+
+// Alerts to closed phones.
+import { encrypt, vapidToken, publicKeyOf, sendTo, sendPush } from '../server/src/push.js';
+
+const u8 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const cat = (...p) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of p) { o.set(x, at); at += x.length; } return o; };
+const kdf = async (salt, ikm, info, n) => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), n * 8));
+
+// What a phone does: its own key pair and secret, and the decryption the standard sets out.
+async function aPhone() {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  const read = async (body) => {
+    const salt = body.slice(0, 16);
+    const idlen = body[20];
+    const sender = body.slice(21, 21 + idlen);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', sender, { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, pair.privateKey, 256));
+    const te = new TextEncoder();
+    const ikm = await kdf(auth, shared, cat(te.encode('WebPush: info\0'), pub, sender), 32);
+    const cek = await kdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16);
+    const nonce = await kdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce }, await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['decrypt']), body.slice(21 + idlen)));
+    assert.equal(plain.at(-1), 2, 'the last record is marked');
+    return new TextDecoder().decode(plain.slice(0, -1));
+  };
+  return { keys: { p256dh: b64(pub), auth: b64(auth) }, read };
+}
+const senderKey = async () => { const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']); return crypto.subtle.exportKey('jwk', k.privateKey); };
+
+test('an alert is encrypted so that only that phone can read it', async () => {
+  const phone = await aPhone();
+  const other = await aPhone();
+  const body = await encrypt(phone.keys, 'Collect the books at 3pm');
+  assert.equal(new TextDecoder().decode(body).includes('books'), false);
+  assert.deepEqual([...body.slice(16, 20)], [0, 0, 16, 0], 'record size 4096');
+  assert.equal(body[20], 65);
+  assert.equal(await phone.read(body), 'Collect the books at 3pm');
+  await assert.rejects(() => other.read(body), 'another phone cannot read it');
+  const again = await encrypt(phone.keys, 'Collect the books at 3pm');
+  assert.notDeepEqual([...again.slice(0, 16)], [...body.slice(0, 16)], 'a fresh salt each time');
+});
+
+test('the sender proves who it is with a token the push service can check', async () => {
+  const jwk = await senderKey();
+  const token = await vapidToken(jwk, 'https://push.example.com/send/abc', T0, 'https://portal.example.workers.dev');
+  const [h, c, sig] = token.split('.');
+  const claims = JSON.parse(new TextDecoder().decode(u8(c)));
+  assert.equal(JSON.parse(new TextDecoder().decode(u8(h))).alg, 'ES256');
+  assert.equal(claims.aud, 'https://push.example.com');
+  assert.equal(claims.exp, Math.floor(T0 / 1000) + 12 * 3600);
+  const pub = await crypto.subtle.importKey('raw', u8(publicKeyOf(jwk)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  assert.equal(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, u8(sig), new TextEncoder().encode(`${h}.${c}`)), true);
+  assert.equal(u8(publicKeyOf(jwk)).length, 65);
+});
+
+test('an alert goes to every phone a person turned alerts on for; a phone that has gone is forgotten', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  const jwk = await senderKey();
+  p.env.VAPID_PRIVATE = JSON.stringify(jwk);
+  assert.equal((await p.call('GET', '/api/push/key', { cookie: who.K })).data.key, publicKeyOf(jwk));
+  assert.equal((await p.call('GET', '/api/push/key', {})).status, 401);
+  const phone = await aPhone();
+  assert.equal((await p.call('POST', '/api/push', { cookie: who.K, body: { subscription: { endpoint: 'http://not-secure.example/x', keys: phone.keys } } })).status, 400);
+  assert.equal((await p.call('POST', '/api/push', { cookie: who.K, body: { subscription: { endpoint: 'https://push.example.com/send/k', keys: phone.keys, extra: 'dropped' } } })).status, 200);
+  assert.equal(p.env.DB.raw.prepare('SELECT push FROM devices WHERE push IS NOT NULL').get().push.includes('dropped'), false);
+  const seen = [];
+  const service = async (url, init) => { seen.push({ url, init }); return new Response('', { status: 201 }); };
+  assert.equal(await sendPush(p.env, 'K', { title: 'In one hour: Piano', body: 'Music school', why: 'Why: this is for you' }, T0, service), 1);
+  assert.equal(seen[0].url, 'https://push.example.com/send/k');
+  assert.equal(seen[0].init.headers['content-encoding'], 'aes128gcm');
+  assert.match(seen[0].init.headers.authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
+  assert.equal(JSON.parse(await phone.read(seen[0].init.body)).title, 'In one hour: Piano');
+  assert.equal(await sendPush(p.env, 'A1', { title: 'x' }, T0, service), 0, 'nobody to tell this way is not an error');
+  const gone = async () => new Response('', { status: 410 });
+  assert.equal(await sendPush(p.env, 'K', { title: 'x' }, T0, gone), 0);
+  assert.equal(p.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM devices WHERE push IS NOT NULL').get().n, 0, 'the gone phone is forgotten');
+  await p.call('POST', '/api/push', { cookie: who.K, body: { subscription: { endpoint: 'https://push.example.com/send/k', keys: phone.keys } } });
+  await assert.rejects(() => sendPush(p.env, 'K', { title: 'x' }, T0, async () => new Response('', { status: 500 })), /answered 500/);
+  p.env.VAPID_PRIVATE = undefined;
+  await assert.rejects(() => sendPush(p.env, 'K', { title: 'x' }, T0, service), /not set up/);
+});
+
+test('the minute job delivers a due reminder through the push service, once', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  p.env.VAPID_PRIVATE = JSON.stringify(await senderKey());
+  const phone = await aPhone();
+  await p.call('POST', '/api/push', { cookie: who.K, body: { subscription: { endpoint: 'https://push.example.com/send/k', keys: phone.keys } } });
+  await p.call('POST', '/api/notices', { cookie: who.H, body: books({ people: ['H', 'K'] }) });
+  const got = [];
+  const service = async (url, init) => { got.push(JSON.parse(await phone.read(init.body))); return new Response('', { status: 201 }); };
+  const send = (r, msg) => sendPush(p.env, r.member_id, msg, T0, service);
+  await runDue(p.env.DB, T0 + 1000, send);
+  await runDue(p.env.DB, T0 + 61000, send);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].title, 'New: Collect the books at school');
+  assert.match(got[0].body, /School hall/);
+  assert.equal(got[0].why, 'Why: this is for you');
+});

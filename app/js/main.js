@@ -79,7 +79,7 @@ function shell() {
   app.innerHTML = `
     <nav class="side" aria-label="Sections">
       <a class="brand" href="#/home">Johll</a>
-      ${real ? `${sideLinks(navItems)}${api.live.me.role === 'adult' ? `<div class="group">This portal</div><a class="nav" href="#/people" data-nav="people">${icon('users')}People and phones</a>` : ''}` : groups().map((g) => `${g ? `<div class="group">${g}</div>` : ''}${sideLinks(ROUTES.filter((r) => r.group === g))}`).join('')}
+      ${real ? `${sideLinks(navItems)}<div class="group">This portal</div><a class="nav" href="#/people" data-nav="people">${icon('users')}People and phones</a>` : groups().map((g) => `${g ? `<div class="group">${g}</div>` : ''}${sideLinks(ROUTES.filter((r) => r.group === g))}`).join('')}
       <div class="foot">${real ? LIVE_FOOT : HONEST}</div>
     </nav>
     <div>
