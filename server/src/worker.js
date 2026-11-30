@@ -12,14 +12,6 @@ const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(b
 const cookieOf = (request) => (request.headers.get('cookie') || '').split(/;\s*/).map((p) => p.split('=')).find(([k]) => k === COOKIE)?.[1] || null;
 const setCookie = (value, age) => `${COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
 
-// Compare without leaking, through timing, how much of the key was right.
-function sameKey(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || !a.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
 export async function handle(request, env, now = Date.now()) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
@@ -30,11 +22,6 @@ export async function handle(request, env, now = Date.now()) {
   const body = method === 'POST' ? await request.json().catch(() => ({})) : {};
 
   if (path === '/api/health') return json({ ok: true });
-  if (path === '/api/setup' && method === 'POST') {
-    if (!sameKey(body.key, env.SETUP_KEY)) throw new Refused(403, 'The setup key is not right.');
-    const invite = await auth.setup(db, now, body.members);
-    return json({ invite: `${url.origin}/#/join?t=${invite.token}`, member: invite.member, expires: invite.expires });
-  }
   if (path === '/api/join' && method === 'POST') {
     const joined = await auth.join(db, now, body.token, body.label);
     return json({ member: joined.member }, 200, { 'set-cookie': setCookie(joined.session, YEAR) });
@@ -47,6 +34,7 @@ export async function handle(request, env, now = Date.now()) {
     const members = (await db.prepare('SELECT id, role, formal, family, has_device AS hasDevice FROM members ORDER BY rowid').all()).results;
     return json({ me: { id: me.id, role: me.role, device: me.device }, members });
   }
+  if (path === '/api/members' && method === 'POST') { await auth.setNames(db, now, me, body.members); return json({ ok: true }); }
   if (path === '/api/signout' && method === 'POST') { await auth.revoke(db, now, me, me.device); return json({ ok: true }, 200, { 'set-cookie': setCookie('', 0) }); }
   if (path === '/api/devices' && method === 'GET') return json({ devices: await auth.listDevices(db, me) });
   let m = path.match(/^\/api\/devices\/([0-9a-f]+)\/revoke$/);

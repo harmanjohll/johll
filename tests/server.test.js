@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { handle } from '../server/src/worker.js';
 import { reminderPlan } from '../server/src/notices.js';
 import { runDue, message } from '../server/src/reminders.js';
-import { Refused } from '../server/src/util.js';
+import { Refused, hashToken } from '../server/src/util.js';
+import { setupSql } from '../server/setup.mjs';
 
 // A stand in for the Cloudflare database, with the same small interface, on SQLite.
 function fakeD1() {
@@ -26,13 +27,11 @@ function fakeD1() {
 }
 
 const ORIGIN = 'https://portal.example.workers.dev';
-const KEY = 'a long setup phrase for tests only';
-const HOUSE = [{ id: 'H', role: 'adult', family: 'Adult one' }, { id: 'K', role: 'adult', family: 'Adult two' }, { id: 'A1', role: 'child', family: 'Child one' }, { id: 'A2', role: 'child', family: 'Child two', hasDevice: false }];
 const T0 = Date.UTC(2027, 0, 4, 2, 0); // Mon 4 Jan 2027, 10am in Singapore
 const HOUR = 3600000;
 
 function portal() {
-  const env = { DB: fakeD1(), SETUP_KEY: KEY };
+  const env = { DB: fakeD1() };
   const call = async (method, path, { body, cookie, now = T0, origin = ORIGIN } = {}) => {
     const headers = { 'content-type': 'application/json' };
     if (cookie) headers.cookie = `jp=${cookie}`;
@@ -43,10 +42,15 @@ function portal() {
     } catch (e) { if (e instanceof Refused) return { status: e.status, data: { error: e.message } }; throw e; }
   };
   const tokenOf = (link) => link.split('t=')[1];
+  // What the one time setup job does: a token is made, and only its hash goes in.
+  const firstLink = async (now = T0) => {
+    const token = 'ab'.repeat(32).replace(/^../, Math.floor(Math.random() * 200 + 16).toString(16));
+    env.DB.raw.exec(setupSql(await hashToken(token), now));
+    return token;
+  };
   // Set up the household and sign every person with a device in.
   const everyone = async () => {
-    const first = await call('POST', '/api/setup', { body: { key: KEY, members: HOUSE } });
-    const H = (await call('POST', '/api/join', { body: { token: tokenOf(first.data.invite), label: 'First phone' } })).cookie;
+    const H = (await call('POST', '/api/join', { body: { token: await firstLink(), label: 'First phone' } })).cookie;
     const who = { H };
     for (const id of ['K', 'A1']) {
       const inv = await call('POST', '/api/invites', { cookie: H, body: { member: id } });
@@ -54,7 +58,7 @@ function portal() {
     }
     return who;
   };
-  return { env, call, tokenOf, everyone };
+  return { env, call, tokenOf, everyone, firstLink };
 }
 
 const books = (over = {}) => ({ title: 'Collect the books at school', startsAt: '2027-01-06T15:00:00+08:00', place: 'School hall', notes: 'Bring the order slip', bring: ['Tote bags', 'Own bottle'], owner: 'K', ...over });
@@ -67,32 +71,43 @@ test('nothing about the family is answered without a signed in device', async ()
   assert.equal((await p.call('GET', '/api/me', { cookie: 'f'.repeat(64) })).status, 401);
 });
 
-test('setup needs the key, and works only until the first device has joined', async () => {
+test('the one time setup makes one link for the first parent, and nothing once a phone has joined', async () => {
   const p = portal();
-  assert.equal((await p.call('POST', '/api/setup', { body: { key: 'wrong', members: HOUSE } })).status, 403);
-  assert.equal((await p.call('POST', '/api/setup', { body: { members: HOUSE } })).status, 403);
-  const first = await p.call('POST', '/api/setup', { body: { key: KEY, members: HOUSE } });
-  assert.equal(first.status, 200);
-  assert.equal(first.data.member, 'H');
-  assert.match(first.data.invite, /^https:\/\/portal\.example\.workers\.dev\/#\/join\?t=[0-9a-f]{64}$/);
-  await p.call('POST', '/api/join', { body: { token: p.tokenOf(first.data.invite) } });
-  assert.equal((await p.call('POST', '/api/setup', { body: { key: KEY, members: HOUSE } })).status, 409);
+  const token = await p.firstLink();
+  assert.deepEqual(p.env.DB.raw.prepare('SELECT id, role, has_device FROM members ORDER BY id').all().map((m) => `${m.id}:${m.role}:${m.has_device}`), ['A1:child:1', 'A2:child:0', 'H:adult:1', 'K:adult:1']);
+  const joined = await p.call('POST', '/api/join', { body: { token } });
+  assert.equal(joined.status, 200);
+  assert.equal(joined.data.member, 'H');
+  const again = await p.firstLink();
+  assert.equal(p.env.DB.raw.prepare('SELECT COUNT(*) AS n FROM invites').get().n, 1, 'a second run adds no invite');
+  assert.equal((await p.call('POST', '/api/join', { body: { token: again } })).status, 403);
+  assert.throws(() => setupSql("x'; DROP TABLE members; --"));
 });
 
 test('an invite link works once, expires, and is stored only as a hash', async () => {
   const p = portal();
-  const first = await p.call('POST', '/api/setup', { body: { key: KEY, members: HOUSE } });
-  const token = p.tokenOf(first.data.invite);
+  const token = await p.firstLink();
   const joined = await p.call('POST', '/api/join', { body: { token } });
   assert.equal(joined.status, 200);
   assert.match(joined.cookie, /^[0-9a-f]{64}$/);
   assert.equal((await p.call('POST', '/api/join', { body: { token } })).status, 403, 'a second use is refused');
   assert.equal((await p.call('POST', '/api/join', { body: { token: 'nonsense' } })).status, 403);
   const late = await p.call('POST', '/api/invites', { cookie: joined.cookie, body: { member: 'K' } });
+  assert.match(late.data.invite, /^https:\/\/portal\.example\.workers\.dev\/#\/join\?t=[0-9a-f]{64}$/);
   assert.equal((await p.call('POST', '/api/join', { body: { token: p.tokenOf(late.data.invite) }, now: T0 + 8 * 24 * HOUR })).status, 403, 'expired after a week');
   const dump = JSON.stringify([p.env.DB.raw.prepare('SELECT * FROM invites').all(), p.env.DB.raw.prepare('SELECT * FROM devices').all()]);
   assert.equal(dump.includes(token), false);
   assert.equal(dump.includes(joined.cookie), false);
+});
+
+test('names are typed in by a parent and kept in the database', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  assert.equal((await p.call('POST', '/api/members', { cookie: who.A1, body: { members: [{ id: 'A1', family: 'Boss' }] } })).status, 403);
+  assert.equal((await p.call('POST', '/api/members', { cookie: who.K, body: { members: [{ id: 'A2', family: 'Small one', formal: 'Second child' }] } })).status, 200);
+  const seen = (await p.call('GET', '/api/me', { cookie: who.A1 })).data.members.find((m) => m.id === 'A2');
+  assert.equal(seen.family, 'Small one');
+  assert.equal(seen.hasDevice, 0);
 });
 
 test('only a parent invites; a removed device is signed out at once', async () => {

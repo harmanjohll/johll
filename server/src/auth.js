@@ -5,21 +5,14 @@ import { randomToken, hashToken, iso, CODES, Refused, audit } from './util.js';
 
 const INVITE_DAYS = 7;
 
-// First run only: name the household and get the first adult's link. Refused once any
-// device exists, so the setup key is useless after the first sign in.
-export async function setup(db, now, members) {
-  const any = await db.prepare('SELECT COUNT(*) AS n FROM devices').first();
-  if (any.n > 0) throw new Refused(409, 'The portal is already set up.');
-  if (!Array.isArray(members) || !members.length) throw new Refused(400, 'Give the household members.');
-  for (const m of members) {
-    if (!CODES.includes(m.id) || !['adult', 'child'].includes(m.role)) throw new Refused(400, 'A member is not valid.');
-    await db.prepare('INSERT INTO members (id, role, formal, family, has_device) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET role = excluded.role, formal = excluded.formal, family = excluded.family, has_device = excluded.has_device')
-      .bind(m.id, m.role, String(m.formal || ''), String(m.family || ''), m.hasDevice === false ? 0 : 1).run();
+// Names are typed in the app by a parent and live only in the database.
+export async function setNames(db, now, me, list) {
+  if (me.role !== 'adult') throw new Refused(403, 'Only a parent can change names.');
+  for (const m of Array.isArray(list) ? list : []) {
+    if (!CODES.includes(m.id)) throw new Refused(400, 'No such person.');
+    await db.prepare('UPDATE members SET formal = ?, family = ? WHERE id = ?').bind(String(m.formal || '').trim().slice(0, 40), String(m.family || '').trim().slice(0, 40), m.id).run();
   }
-  const first = members.find((m) => m.role === 'adult');
-  if (!first) throw new Refused(400, 'There must be at least one adult.');
-  await audit(db, now, null, 'setup', `${members.length} members`);
-  return createInvite(db, now, null, first.id);
+  await audit(db, now, me.id, 'names changed');
 }
 
 export async function createInvite(db, now, by, memberId) {
