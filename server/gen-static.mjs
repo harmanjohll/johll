@@ -1,5 +1,5 @@
 // Packs the app's own files into one module, so the Worker can serve them itself.
-// Run by the deploy script. Usage: node gen-static.mjs <folder of files> <output module>
+// Run by build.sh. Usage: node gen-static.mjs <folder of files> <output module>
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -21,6 +21,8 @@ const walk = (dir) => {
   }
 };
 walk(root);
-writeFileSync(out, `// Made by gen-static.mjs at deploy time. Do not edit.\nexport const FILES = ${JSON.stringify(files)};\n`);
+// The build id: the commit being built where the builder says, else the time.
+const build = (process.env.WORKERS_CI_COMMIT_SHA || process.env.BUILD_ID || new Date().toISOString()).slice(0, 19);
+writeFileSync(out, `// Made by gen-static.mjs at build time. Do not edit.\nexport const BUILD = ${JSON.stringify(build)};\nexport const FILES = ${JSON.stringify(files)};\n`);
 const total = Object.values(files).reduce((n, f) => n + f[2].length, 0);
-console.log(`Packed ${Object.keys(files).length} files, ${(total / 1024).toFixed(0)} KB.`);
+console.log(`Packed ${Object.keys(files).length} files, ${(total / 1024).toFixed(0)} KB. Build ${build}.`);

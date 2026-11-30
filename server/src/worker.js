@@ -9,6 +9,8 @@ import * as docs from './docs.js';
 import { sendPush, publicKeyOf } from './push.js';
 import { serveFile } from './static.js';
 import * as photos from './photos.js';
+import { ensureSchema } from './schema.js';
+import { BUILD } from './static.gen.js';
 
 const COOKIE = 'jp';
 const YEAR = 31536000;
@@ -28,7 +30,8 @@ export async function handle(request, env, now = Date.now()) {
   const body = method === 'POST' && !upload ? await request.json().catch(() => ({})) : {};
 
   // fresh: nobody has joined yet, so the app offers the setup phrase instead of "ask a parent".
-  if (path === '/api/health') return json({ ok: true, fresh: await auth.isFresh(db) });
+  // build: which version is running, so a deploy can be confirmed from outside.
+  if (path === '/api/health') return json({ ok: true, fresh: await auth.isFresh(db), build: BUILD });
   if (path === '/api/claim' && method === 'POST') {
     const claimed = await auth.claim(db, now, env.SETUP_PHRASE, body.phrase, body.label);
     return json({ member: claimed.member }, 200, { 'set-cookie': setCookie(claimed.session, YEAR) });
@@ -117,7 +120,7 @@ export default {
     const url = new URL(request.url);
     env = { ...env, PORTAL_ORIGIN: env.PORTAL_ORIGIN || url.origin };
     if (!url.pathname.startsWith('/api/')) return serveFile(request);
-    try { return await handle(request, env); } catch (e) {
+    try { await ensureSchema(env.DB); return await handle(request, env); } catch (e) {
       if (e instanceof Refused) return json({ error: e.message }, e.status);
       console.error(e);
       return json({ error: 'Something went wrong on the server.' }, 500);
@@ -125,6 +128,6 @@ export default {
   },
   // Every minute, once notifications are switched on (see wrangler.toml).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runDue(env.DB, Date.now(), (r, msg) => sendPush(env, r.member_id, msg)));
+    ctx.waitUntil(ensureSchema(env.DB).then(() => runDue(env.DB, Date.now(), (r, msg) => sendPush(env, r.member_id, msg))));
   },
 };

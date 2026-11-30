@@ -6,11 +6,12 @@ import { handle } from '../server/src/worker.js';
 import { reminderPlan } from '../server/src/notices.js';
 import { runDue, message } from '../server/src/reminders.js';
 import { Refused } from '../server/src/util.js';
+import { STATEMENTS, VERSION, ensureSchema } from '../server/src/schema.js';
 
 // A stand in for the Cloudflare database, with the same small interface, on SQLite.
-function fakeD1() {
+function fakeD1(empty = false) {
   const sql = new DatabaseSync(':memory:');
-  sql.exec(readFileSync(new URL('../server/schema.sql', import.meta.url), 'utf8'));
+  if (!empty) for (const st of STATEMENTS) sql.exec(st);
   const statement = (text, params = []) => ({
     bind: (...p) => statement(text, p),
     first: async () => sql.prepare(text).get(...params) ?? null,
@@ -499,7 +500,7 @@ test('the Worker serves the app\'s files, with the right type and a check for ne
   assert.equal(get('/index.html', { 'if-none-match': '"abc"' }).status, 304);
   assert.equal(get('/app/fonts/a.woff2').headers.get('cache-control'), 'public, max-age=86400');
   assert.equal(get('/missing.js').status, 404);
-  assert.equal(get('/../server/schema.sql').status, 404);
+  assert.equal(get('/../server/src/schema.js').status, 404);
   assert.equal(get('/index.html', {}, 'POST').status, 405);
 });
 
@@ -541,4 +542,29 @@ test('photos: only the family adds, sees and removes them, and only pictures are
   assert.equal((await fetchRaw(who.K, `/api/photos/${id}`)).status, 404);
   assert.equal(p.env.DB.raw.prepare('SELECT length(large) AS n FROM photos WHERE id = ?').get(id).n, 0, 'a removed picture is wiped, not only hidden');
   assert.equal((await p.call('GET', '/api/photos?trip=trip-test', { cookie: who.K })).data.photos.length, 1);
+});
+
+// The Worker looks after its own tables.
+test('the Worker creates its tables on an empty database, and leaves an up to date one alone', async () => {
+  const db = fakeD1(true);
+  const tables = () => db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
+  assert.deepEqual(tables(), []);
+  assert.equal(await ensureSchema(db), true);
+  assert.deepEqual(tables(), ['acks', 'audit_log', 'commitment_people', 'commitments', 'devices', 'docs', 'invites', 'members', 'meta', 'needs', 'photos', 'reminders']);
+  assert.equal(db.raw.prepare("SELECT value FROM meta WHERE key = 'schema'").get().value, String(VERSION));
+  assert.equal(await ensureSchema(db), false, 'the same start does not look again');
+  db.raw.prepare("INSERT INTO members (id, role) VALUES ('H', 'adult')").run();
+  const again = fakeD1(true);
+  again.raw.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  again.raw.prepare("INSERT INTO meta (key, value) VALUES ('schema', ?)").run(String(VERSION));
+  assert.equal(await ensureSchema(again), false, 'an up to date database is left alone');
+});
+
+test('a database made before the Worker managed its tables keeps its data and gains the marker', async () => {
+  const db = fakeD1();
+  db.raw.prepare("INSERT INTO members (id, role) VALUES ('H', 'adult')").run();
+  db.raw.exec('DROP TABLE photos');
+  assert.equal(await ensureSchema(db), true);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM members').get().n, 1, 'what was there is untouched');
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'photos'").get().n, 1, 'a missing table is added');
 });
