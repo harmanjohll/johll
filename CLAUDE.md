@@ -2,9 +2,9 @@
 # The Johll Family Portal
 # Build contract for Claude Code
 
-Repo: `harmanjohll/johll` (private)
+Repo: `harmanjohll/johll` (public; its GitHub Actions logs are public too)
 Owner: Harman Johll
-Status: Phase 0 (contract awaiting approval). A clickable prototype exists with an invented week; the family's names are in it only in encrypted form. No server, no AI key and no real family schedule yet.
+Status: Phase 1 begun on 30 November 2026 (server core written; not yet deployed or used by the app). A clickable prototype exists with an invented week; the family's names are in it only in encrypted form. No server, no AI key and no real family schedule yet.
 
 ## 1. Read this file fully before every session
 
@@ -87,6 +87,35 @@ After a scan of the best assistants, safety apps and integrations (see `docs/res
 * **The portal does not rebuild a planner that already works.** A trip holds the spine (stops, journeys, where we sleep, what is still open) and links out for depth.
 * **Trips follow the real date** once the family's own data is showing; the rest of the prototype stays on the sample week until the server exists. Home says so by its "Sample data" mark.
 * **Scrapbooks, with data in Google Drive, are the next round.** Each trip gets a folder in a shared family Drive folder (`trip.json` and photos), read and written after a person signs in with Google. Drive sits behind a real sign in, so real trip data may live there; it also gives every phone the same copy, which ends the need for sealed files. Until then a trip holds lines of text, ratings and a link to its photo folder. Whether a static site can do this with no server of ours is to be verified at source first (`docs/research.md`, section 12).
+
+### 5.5 Decisions taken on 30 November 2026, later the same day
+
+* **Phase 1 has begun, with Harman's sign off.** The trigger was a plain need: a notice for the whole family (what, when, where, what to bring, things to note) must reach every phone. Nothing in the browser alone can do that.
+* **The server lives in `server/`**: one Worker (`server/src/worker.js`) and a D1 database (`server/schema.sql`). It answers `/api` and serves the app's own files from the same address. Its logic is plain modules with tests that run against a local database stand in (`tests/server.test.js`).
+* **Sign in is by personal invite link**, as section 9 says: a link works once and binds one device; tokens are stored only as hashes; only a parent invites; a parent can remove any device. The first phone joins by a setup phrase: a secret Harman invents, typed once into the portal. It is refused for good once any phone has joined, wrong tries are limited to five an hour, and it is never written to a log. (An earlier design printed the first link in a job log; that was withdrawn on finding the repo is public.)
+* **Names on the real portal are typed in the app by a parent** and live in the database, never in the repo. The family code and the encrypted names file belong to the public demo only.
+* **A notice is a commitment** with people, one named owner, needs (the bring list) and acknowledgements. Posting it counts as having seen it. The reminder plan is code: at once, 7pm the evening before, one hour before, and a chase to the owner three hours before only if someone has not answered.
+* **Deploys run from GitHub** (`.github/workflows/deploy.yml`, `server/deploy.sh`) using two repository secrets, the Cloudflare token and the setup phrase, so neither passes through a chat. Because the repo is public, nothing secret, no invite link and no family detail may ever be printed by a job. The job does nothing until the secret exists.
+* **Two sites from now on.** GitHub Pages stays the public demo with invented data. The Worker's address is the real portal, and real family data lives only there, behind sign in. The app asks `/api/health` on load: no answer means the demo, and nothing changes there.
+* **On the real portal, a phone is one person.** The viewer switch gives way to "People and phones". Notices are real and sit at the top of Home, marked "Real, shared"; the week, dinner and the rest remain the invented sample and stay marked as such until they move to the server.
+* **Built:** the server core, the app's sign in by link, the notice form and cards (`app/js/views/notice.js`), and people and phones (`app/js/views/people.js`). Checked against a local stand in for the server, never yet on Cloudflare or a real phone.
+* **Not yet built:** notifications when the app is closed (web push and the minute job). Until then a notice is seen when the portal is opened, and the app refreshes each minute while open.
+* **Tuesday** (Harman's personal assistant) was surveyed: it has no way to reach a phone, so nothing there replaces this work. To reuse later: its Google Cloud project, with a separate sign in client limited to Drive and Calendar. Once the portal can notify phones, Tuesday may send through the portal. The two do not share a server, a key or a sign in.
+
+### 5.6 Decisions taken on 30 November 2026: the reset
+
+Harman called a halt: the project had become too complicated. The definition he confirmed:
+
+* **The app is a family portal, private to the four of them.** Each person signs in on their own phone. Everything in it is shared.
+* **Version 1 has five sections and nothing else:** Notices (tell the family; each person taps "Got it"), Calendar (the family's real week), Trips (shared, with the scrapbook), Adventures (shared quests and ratings), Favourites (each person's favourite things).
+* **Everything else already built** (dinner, rota, the simulator, safety, connections, the sample week) stays in the public demo and is hidden on the real portal until asked for. Nothing is deleted.
+* **Build order:** close the security hole; show only the five sections on the real portal; shared trips and adventures; calendar; favourites; alerts to closed phones last.
+* **It is switched on after the family's December trip**, not before. Nothing is merged or deployed without Harman.
+* **No Google link and no AI in version 1.** Considered and set aside for now: a Google Family calendar as the messenger, Notion as a ready made alternative. Notion remains the honest fallback if looking after software proves unwelcome.
+* **Built on 30 November 2026, on the branch, not yet deployed:** all five sections. Shared documents on the server (`server/src/docs.js`: trips, quests, places, favourites; a save from an older revision is refused and answered with the other copy, and the app then shows theirs and asks for the change again). Real calendar entries (`listWeek`, `updateEvent` in `server/src/notices.js`; `app/js/engine/cal.js`; `app/js/views/calendar.js`) with double bookings named. Favourites (`app/js/views/favourites.js`): each person keeps their own; a parent keeps the list for the child with no phone. Home on the real portal (`app/js/views/live-home.js`). The real portal's navigation is Home, Calendar, Adventures, Favourites; the demo's other screens cannot be reached there.
+* **Still not built:** alerts to closed phones (web push and the minute job). Until then, people see what is new when they open the portal.
+* **Checked how:** 95 unit tests; three browser phones against a local stand in for the server, through every section, with accessibility checks in light and dark. Never yet on Cloudflare or a real phone.
+* **Harman builds to understand.** Process and product both matter; explanations should make the machinery clear, in plain words.
 
 ## 6. Principles
 

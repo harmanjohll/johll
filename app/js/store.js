@@ -3,6 +3,7 @@
 import * as sample from './data/sample.js';
 import { abs, hm, fmtAbs, dayOf, WEEK_START_UTC } from './engine/time.js';
 import { isoOf } from './engine/trips.js';
+import { live, pushAdventures, loadDocs } from './api.js';
 import { nameFor, saveDevice, loadDevice, isUnlocked } from './names.js';
 
 const listeners = new Set();
@@ -55,6 +56,7 @@ export const state = {
 // trips are real, so once the samples are cleared they follow the real date in Singapore.
 export const dayToIso = (day) => isoOf(WEEK_START_UTC + day * 86400000);
 export function todayIso() {
+  if (live.me) return isoOf(Date.now() + 8 * 3600000);
   if (state.adventures.sample || !isUnlocked()) return dayToIso(dayOf(state.now));
   return isoOf(Date.now() + 8 * 3600000);
 }
@@ -93,9 +95,25 @@ export function set(patch) { Object.assign(state, patch); emit(); }
 // Adventures the family adds are real family data, so they never go into the published
 // site. They are kept on this device only, encrypted with the key that unlocks the names.
 export async function saveAdventures() {
+  // On the family's own portal, adventures are shared: what changed goes to the server.
+  if (live.me) {
+    try {
+      const lost = await pushAdventures(state.adventures);
+      if (lost.length) { await loadShared(); notify(`Someone else changed "${lost[0]}" at the same moment. Theirs is showing; please make your change again.`); }
+      return true;
+    } catch (e) { notify('That could not be saved. Check the connection and try again.'); return false; }
+  }
   if (state.adventures.sample || !isUnlocked()) return false;
   return saveDevice('adventures', state.adventures);
 }
+
+// Load the family's shared adventures from the server.
+export async function loadShared() {
+  state.adventures = await loadDocs();
+  emit();
+}
+let notify = () => {};
+export const onNotice = (fn) => { notify = fn; };
 
 // Called when the device unlocks or locks: show the family's own, or fall back to the samples.
 export async function syncDeviceData() {

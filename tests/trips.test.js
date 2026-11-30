@@ -159,3 +159,35 @@ test('a family file made on one device opens on another that holds the same key,
   assert.deepEqual(await decryptWith(b, box), trip());
   await assert.rejects(() => decryptWith(stranger, box));
 });
+
+// The family's real calendar.
+import { dayOfInstant, addDay, toInstant, clockOf, time24, dayLabel, weekOf, byDay, clashes, nextFor } from '../app/js/engine/cal.js';
+
+test('calendar: days and times are Singapore days and times', () => {
+  assert.equal(dayOfInstant('2027-01-06T16:30:00.000Z'), '2027-01-07', 'half past midnight in Singapore is the next day');
+  assert.equal(toInstant('2027-01-07', '00:30'), '2027-01-07T00:30:00+08:00');
+  assert.equal(clockOf('2027-01-06T07:00:00.000Z'), '3pm');
+  assert.equal(clockOf('2027-01-06T16:30:00.000Z'), '12:30am');
+  assert.equal(time24('2027-01-06T07:05:00.000Z'), '15:05');
+  assert.equal(addDay('2026-12-31', 1), '2027-01-01');
+  assert.equal(dayLabel('2027-01-06', '2027-01-06'), 'Today, 6 Jan');
+  assert.equal(dayLabel('2027-01-07', '2027-01-06'), 'Tomorrow, 7 Jan');
+  assert.equal(dayLabel('2027-01-09', '2027-01-06'), 'Saturday, 9 Jan');
+  assert.equal(weekOf('2026-12-29').at(-1), '2027-01-04');
+});
+
+test('calendar: entries sit under their day, and a person double booked is named', () => {
+  const e = (id, title, start, end, people) => ({ id, title, startsAt: toInstant('2027-01-07', start), endsAt: end ? toInstant('2027-01-07', end) : null, people });
+  const list = [e('b', 'Piano', '16:00', '17:00', ['A2', 'K']), e('a', 'Dentist', '16:30', '17:15', ['K']), e('c', 'Football', '16:00', '18:00', ['A1']), e('d', 'Call', '17:15', null, ['K'])];
+  const days = byDay(list, ['2027-01-07', '2027-01-08']);
+  assert.deepEqual(days['2027-01-07'].map((x) => x.id), ['b', 'c', 'a', 'd']);
+  assert.deepEqual(days['2027-01-08'], []);
+  const c = clashes(list);
+  assert.deepEqual(c.a, [{ with: 'Piano', who: ['K'] }]);
+  assert.deepEqual(c.b, [{ with: 'Dentist', who: ['K'] }]);
+  assert.equal(c.c, undefined, 'different people at the same time is not a clash');
+  assert.equal(c.d, undefined, 'one ends as the next begins: no clash');
+  const now = Date.parse(toInstant('2027-01-07', '16:45'));
+  assert.deepEqual(nextFor(list, 'K', now).map((x) => x.id), ['b', 'a', 'd'], 'what is under way still counts');
+  assert.deepEqual(nextFor(list, 'A2', Date.parse(toInstant('2027-01-07', '18:00'))), []);
+});
