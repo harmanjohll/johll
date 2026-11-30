@@ -93,6 +93,15 @@ export function validateTrip(trip) {
     if (!isIso(s.from) || !isIso(s.to) || s.to < s.from) problems.push(`The dates for ${s.place || 'a stop'} are not valid.`);
   }
   for (const l of trip.legs || []) if (!l.id || !l.what || !isIso(l.date)) problems.push('A journey has no date or description.');
+  if (trip.plan != null) {
+    if (!Array.isArray(trip.plan) || trip.plan.length > 500) problems.push('The plan is not valid.');
+    else for (const p of trip.plan) {
+      const ok = p && typeof p.id === 'string' && typeof p.text === 'string' && p.text.trim() && p.text.length <= 200
+        && (p.date === '' || isIso(p.date)) && typeof (p.time ?? '') === 'string' && (p.time ?? '').length <= 20
+        && typeof (p.note ?? '') === 'string' && (p.note ?? '').length <= 400 && [undefined, 'plan', 'fixed', 'note'].includes(p.kind);
+      if (!ok) { problems.push('Something in the plan is not valid.'); break; }
+    }
+  }
   const walk = (value, path) => {
     if (Array.isArray(value)) value.forEach((x) => walk(x, path));
     else if (value && typeof value === 'object') {
@@ -146,4 +155,26 @@ export function timeline(adventures, today, dayToIso) {
 export function currentTrip(adventures, today) {
   const trips = (adventures.trips || []).slice().sort((a, b) => a.from.localeCompare(b.from));
   return trips.find((t) => tripStatus(t, today) === 'underway') || trips.find((t) => tripStatus(t, today) === 'planned') || null;
+}
+
+// Planning. A trip's plan is a list of things to do: each sits on a day, or on no day
+// yet (an idea). The time is a clock time such as "15:00", a part of the day such as
+// "Morning", or empty.
+const PARTS = { morning: 600, lunch: 720, 'early afternoon': 780, afternoon: 780, 'late afternoon': 900, dinner: 1080, evening: 1080, night: 1260 };
+export function timeKey(time) {
+  const t = String(time || '').trim().toLowerCase();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  return t in PARTS ? PARTS[t] : 1500; // No time: after everything timed.
+}
+// "15:00" reads as 3pm; a part of the day reads as written.
+export const fmtWhen = (time) => (/^\d{1,2}:\d{2}$/.test(String(time || '').trim()) ? fmtClock(String(time).trim().padStart(5, '0')) : String(time || ''));
+export const planOn = (trip, date) => (trip.plan || []).map((p, i) => [p, i]).filter(([p]) => p.date === date).sort((a, b) => timeKey(a[0].time) - timeKey(b[0].time) || a[1] - b[1]).map(([p]) => p);
+export const ideasOf = (trip) => (trip.plan || []).filter((p) => !p.date);
+
+// One day of a trip, in order: the journeys and the plan together.
+export function dayOf(trip, date) {
+  const legs = legsOn(trip, date).map((l) => ({ leg: l, key: timeKey(l.time || '') }));
+  const items = planOn(trip, date).map((p) => ({ item: p, key: timeKey(p.time) }));
+  return [...legs, ...items].map((x, i) => [x, i]).sort((a, b) => a[0].key - b[0].key || a[1] - b[1]).map(([x]) => x);
 }

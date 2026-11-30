@@ -1,3 +1,5 @@
 server/public/
 node_modules/
 .wrangler/
+server/deploy.log
+server/portal-url.txt

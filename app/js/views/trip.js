@@ -4,13 +4,21 @@
 import { state, set, commit, member, nameOf, saveAdventures, todayIso, dayToIso } from '../store.js';
 import { esc, icon, avatar, toast, download, plural, worksBadge } from '../ui.js';
 import { isUnlocked, sealFamily, openFamily } from '../names.js';
-import { live } from '../api.js';
+import { live, listPhotos, addPhoto, removePhoto } from '../api.js';
 import {
   tripStatus, daysUntil, nights, tripDays, openItems, stopOn, legsOn, nextLeg, stopAverage, tripFavourite,
-  validateTrip, importPlan, applyImport, timeline, fmtIso, fmtSpan, fmtClock, isIso, diffDays,
+  validateTrip, importPlan, applyImport, timeline, fmtIso, fmtSpan, fmtClock, isIso, diffDays, dayOf, ideasOf, fmtWhen,
 } from '../engine/trips.js';
 
 let pending = null; // A trip read from a file, waiting for a yes: { trip, plan }
+const photos = new Map(); // trip id -> the pictures in its scrapbook, once loaded
+let uploading = 0;
+function loadPhotos(id) {
+  if (!live.me || photos.has(id)) return;
+  photos.set(id, []);
+  listPhotos(id).then((list) => { photos.set(id, list); set({}); }, () => { photos.delete(id); });
+}
+let planEdit = null; // The plan item being added or changed: { id: item id or null, date }
 
 const LEG_ICON = { flight: 'airplane-tilt', ferry: 'boat', train: 'train', car: 'car', bus: 'bus', walk: 'person-simple-walk' };
 const STATUS = { paid: ['Paid', 'accent'], booked: ['Booked', 'accent'], open: ['To book', 'amber'] };
@@ -69,7 +77,7 @@ function importPreview() {
   }[plan.action];
   return `<div class="item stack" style="background:var(--bg)" role="region" aria-label="Trip file to open">
     <b>${esc(t.title)}</b>
-    <p class="meta">${fmtSpan(t.from, t.to)}. ${plural((t.stops || []).length, 'stop')}, ${plural((t.legs || []).length, 'journey')}, ${plural(openItems(t).length, 'thing')} still open.</p>
+    <p class="meta">${fmtSpan(t.from, t.to)}. ${plural((t.stops || []).length, 'stop')}, ${plural((t.legs || []).length, 'journey')}, ${plural((t.plan || []).length, 'plan item')}, ${plural(openItems(t).length, 'thing')} still open.</p>
     <p>${say}${state.adventures.sample ? ' The samples will be cleared, since this is real.' : ''}</p>
     <div class="cluster">${plan.action === 'same' ? '' : `<button class="btn primary small" data-act="tripImportYes">${plan.action === 'add' ? 'Add it' : plan.action === 'older' ? 'Replace mine anyway' : 'Replace mine'}</button>`}<button class="btn small quiet" data-act="tripImportNo">${plan.action === 'same' ? 'Close' : 'Cancel'}</button></div>
   </div>`;
@@ -115,6 +123,48 @@ function routeList(t, status) {
   }).join('');
 }
 
+// The planner: every day of the trip in order, journeys and plans together, and a list
+// of ideas not yet given a day. Anyone in the family can add, change or move an item.
+function planForm(t, item, date) {
+  const days = tripDays(t);
+  const on = item ? item.date : date;
+  return `<form class="stack tight pl-form" onsubmit="return false" aria-label="${item ? 'Change this' : 'Add to the plan'}">
+    <label class="field">What<input id="pl-text" type="text" maxlength="200" value="${item ? esc(item.text) : ''}" placeholder="Husky ride, a museum, dinner somewhere" autocomplete="off"></label>
+    <div class="cols even"><label class="field">Day<select id="pl-date"><option value="">An idea, no day yet</option>${days.map((d) => `<option value="${d}" ${d === on ? 'selected' : ''}>${fmtIso(d)}${stopOn(t, d) ? `, ${esc(stopOn(t, d).place)}` : ''}</option>`).join('')}</select></label>
+      <label class="field">When<input id="pl-time" type="text" maxlength="20" list="pl-parts" value="${item ? esc(item.time || '') : ''}" placeholder="15:00, or Morning"><datalist id="pl-parts">${['Morning', 'Lunch', 'Afternoon', 'Dinner', 'Evening', 'Night'].map((x) => `<option value="${x}">`).join('')}</datalist><span class="help">A time such as 15:00, a part of the day, or empty.</span></label></div>
+    <label class="field">Note<input id="pl-note" type="text" maxlength="400" value="${item ? esc(item.note || '') : ''}" placeholder="Where, cost, a link, what to bring"></label>
+    <div class="cluster"><button class="btn primary small" type="button" data-act="planSave" data-id="${t.id}">${item ? 'Save' : 'Add'}</button><button class="btn small quiet" type="button" data-act="planClose">Cancel</button>${item ? `<button class="btn small quiet" type="button" data-act="planDrop" data-id="${t.id}" data-v="${item.id}">Remove</button>` : ''}</div>
+  </form>`;
+}
+
+function planRow(t, p) {
+  if (planEdit && planEdit.id === p.id) return planForm(t, p, p.date);
+  return `<div class="pl-row ${p.kind || 'plan'}"><span class="mono pl-time">${esc(fmtWhen(p.time))}</span><span class="pl-body"><span class="pl-text">${esc(p.text)}</span>${p.note ? `<span class="meta">${esc(p.note)}</span>` : ''}</span><button class="btn small quiet" data-act="planOpen" data-id="${t.id}" data-v="edit|${p.id}" aria-label="Change: ${esc(p.text)}">${icon('pencil-simple')}</button></div>`;
+}
+
+function plannerBlock(t, today) {
+  const ideas = ideasOf(t);
+  const adding = (date) => planEdit && planEdit.id == null && planEdit.date === date;
+  return `<section class="card flush" aria-label="Day by day">
+    <div class="item"><div class="between"><h2 class="h2">${icon('calendar-check')} Day by day</h2><span class="meta">Times are local to where you are that day</span></div></div>
+    ${tripDays(t).map((d) => {
+    const stop = stopOn(t, d);
+    const rows = dayOf(t, d);
+    return `<div class="item stack tight ${d === today ? 'pl-today' : ''}">
+      <div class="between"><h3 class="h3">${fmtIso(d)}${stop ? ` <span class="meta">${esc(stop.place)}</span>` : ''}${d === today ? ' <span class="badge accent">Today</span>' : ''}</h3>${adding(d) ? '' : `<button class="btn small quiet" data-act="planOpen" data-id="${t.id}" data-v="new|${d}" aria-label="Add to ${fmtIso(d)}">${icon('plus')}Add</button>`}</div>
+      ${rows.map((r) => (r.leg ? `<div class="pl-row leg"><span class="mono pl-time">${r.leg.time ? fmtClock(r.leg.time) : ''}</span><span class="pl-body"><span class="pl-text">${icon(LEG_ICON[r.leg.kind] || 'arrow-right')} ${esc(r.leg.what)}</span>${r.leg.note ? `<span class="meta">${esc(r.leg.note)}</span>` : ''}</span><span>${badge(r.leg.status)}</span></div>` : planRow(t, r.item))).join('') || (adding(d) ? '' : '<span class="meta">Nothing planned.</span>')}
+      ${stop && d !== stop.to ? `<span class="meta">${icon('bed')} ${esc(stop.stay || 'Nowhere to stay yet')}</span>` : ''}
+      ${adding(d) ? planForm(t, null, d) : ''}
+    </div>`;
+  }).join('')}
+  </section>
+  <section class="card flush" aria-label="Ideas">
+    <div class="item"><div class="between"><h2 class="h2">${icon('lightbulb')} Ideas</h2><span class="meta">Places and things to do, not yet on a day</span></div></div>
+    <div class="item stack tight">${ideas.map((p) => planRow(t, p)).join('') || (adding('') ? '' : '<span class="meta">None yet. Note anything that sounds good; give it a day later.</span>')}
+      ${adding('') ? planForm(t, null, '') : `<div class="cluster"><button class="btn small" data-act="planOpen" data-id="${t.id}" data-v="new|">${icon('plus')}Add an idea</button></div>`}</div>
+  </section>`;
+}
+
 function todayBlock(t, today) {
   const stop = stopOn(t, today);
   const legs = legsOn(t, today);
@@ -125,6 +175,18 @@ function todayBlock(t, today) {
     ${legs.map((l) => `<p>${icon(LEG_ICON[l.kind] || 'arrow-right')} ${l.time ? `<b class="mono">${fmtClock(l.time)}</b> ` : ''}${esc(l.what)}</p>`).join('')}
     ${next ? `<p class="meta">Next journey: ${esc(next.what)}, ${fmtIso(next.date)}${next.time ? ` at ${fmtClock(next.time)}` : ''}</p>` : ''}
   </section>`;
+}
+
+function photoBlock(t, def, days) {
+  loadPhotos(t.id);
+  const list = photos.get(t.id) || [];
+  const dates = [...new Set(list.map((p) => p.date))].sort();
+  return `<div class="item stack">
+    <div class="between"><b>${icon('images')} Photos</b><span class="meta">${list.length ? plural(list.length, 'picture') : 'None yet'}</span></div>
+    ${dates.map((d) => `<div class="stack tight"><span class="meta mono">${d ? fmtIso(d) : 'No day'}${d && stopOn(t, d) ? `, ${esc(stopOn(t, d).place)}` : ''}</span><div class="ph-grid">${list.filter((p) => p.date === d).map((p) => `<figure class="ph"><a href="/api/photos/${p.id}/large" target="_blank" rel="noopener"><img src="/api/photos/${p.id}" alt="${esc(p.caption || `A picture from ${t.title}`)}" loading="lazy"></a>${p.caption ? `<figcaption class="meta">${esc(p.caption)}</figcaption>` : ''}${p.by === live.me.id || live.me.role === 'adult' ? `<button class="btn small quiet ph-x" data-act="photoDrop" data-id="${t.id}" data-v="${p.id}" aria-label="Remove this picture">${icon('x')}</button>` : ''}</figure>`).join('')}</div></div>`).join('')}
+    <form class="cluster" onsubmit="return false"><label class="sr" for="ph-day">Which day</label><select class="input" id="ph-day" style="width:150px">${days.map((d) => `<option value="${d}" ${d === def ? 'selected' : ''}>${fmtIso(d)}</option>`).join('')}</select><label class="sr" for="ph-caption">A few words</label><input class="input" id="ph-caption" style="flex:1;min-width:140px" type="text" maxlength="160" placeholder="A few words, if you like"><label class="btn ${uploading ? '' : 'primary'}" for="ph-file">${icon('camera')}${uploading ? `Adding ${uploading}` : 'Add photos'}</label><input class="sr" id="ph-file" type="file" accept="image/*" multiple data-on="photoFiles" data-id="${t.id}"></form>
+    <p class="meta">Pictures are made smaller on this phone before they are sent, and only the family can see them. Your originals stay on your phone.</p>
+  </div>`;
 }
 
 function memoriesBlock(t, today, status) {
@@ -139,11 +201,11 @@ function memoriesBlock(t, today, status) {
     ${byDay.map((d) => `<div class="item stack tight"><h3 class="h3 mono">${fmtIso(d)}${stopOn(t, d) ? ` <span class="meta">${esc(stopOn(t, d).place)}</span>` : ''}</h3>
       ${mems.filter((m) => m.date === d).map((m) => `<div class="between"><span class="mem">${avatar(m.by, 'sm')}<span>${esc(m.text)}</span></span>${m.by === state.viewer || isAdult() ? `<button class="btn small quiet" data-act="tripMemDrop" data-id="${t.id}" data-v="${m.id}" aria-label="Remove this line">${icon('x')}</button>` : ''}</div>`).join('')}</div>`).join('')}
     <div class="item"><form class="cluster"><label class="sr" for="mem-day">Which day</label><select class="input" id="mem-day" style="width:150px">${days.map((d) => `<option value="${d}" ${d === def ? 'selected' : ''}>${fmtIso(d)}</option>`).join('')}</select><label class="sr" for="mem-text">What happened</label><input class="input" id="mem-text" style="flex:1;min-width:180px" type="text" maxlength="160" placeholder="One line to remember the day by"><button class="btn" type="button" data-act="tripMemAdd" data-id="${t.id}">${icon('plus')}Add</button></form></div>
-    <div class="item stack tight">
+    ${live.me ? photoBlock(t, def, days) : `<div class="item stack tight">
       <div class="between"><b>${icon('images')} Photos</b>${photos ? `<a class="btn small" href="${esc(photos.url)}" target="_blank" rel="noopener">Open the photo folder</a>` : ''}</div>
       <form class="cluster"><label class="sr" for="photo-link">Link to the photo folder</label><input class="input" id="photo-link" style="flex:1;min-width:200px" type="url" placeholder="Paste the link to a shared Google Drive folder" value="${photos ? esc(photos.url) : ''}"><button class="btn" type="button" data-act="tripPhotos" data-id="${t.id}">Save the link</button></form>
-      <div class="between"><span class="meta">Photos shown here on the pages, read from your Drive</span><span class="badge calm">${icon('hourglass')} Waits for Google sign in</span></div>
-    </div>
+      <div class="between"><span class="meta">Photos on the pages themselves are on the family's own portal</span></div>
+    </div>`}
   </section>`;
 }
 
@@ -187,6 +249,7 @@ export function tripPage(id) {
       <div class="item"><ol class="rt">${routeList(t, status) || '<li class="meta">No stops or journeys yet. Add them below.</li>'}</ol></div>
       ${links.length ? `<div class="item cluster">${links.map((l) => `<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">${icon('arrow-square-out')}${esc(l.label)}</a>`).join('')}</div>` : ''}
     </section>
+    ${plannerBlock(t, today)}
     ${memoriesBlock(t, today, status)}
     <section class="card stack" aria-label="Keep a copy">
       <h2 class="h2">${icon(live.me ? 'download-simple' : 'share-network')} ${live.me ? 'Keep a copy' : 'Pass it on'}</h2>
@@ -199,6 +262,31 @@ export function tripPage(id) {
 const cleared = () => ({ sample: false, quests: state.adventures.quests.map((q) => ({ id: q.id, icon: q.icon, title: q.title, blurb: q.blurb, stops: [] })), places: [], trips: [] });
 
 export const tripActions = {
+  photoDrop: (d, el) => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.classList.add('armed'); toast('Tap the cross again to remove the picture.'); return; }
+    removePhoto(d.v).then(() => { photos.set(d.id, (photos.get(d.id) || []).filter((p) => p.id !== d.v)); set({}); }, (e) => toast(e.message));
+  },
+  planOpen: (d) => { const [mode, v] = d.v.split('|'); planEdit = mode === 'new' ? { id: null, date: v } : { id: v, date: null }; set({}); document.getElementById('pl-text')?.focus(); },
+  planClose: () => { planEdit = null; set({}); },
+  planSave: (d) => {
+    const t = find(d.id);
+    const text = val('pl-text');
+    if (!text) { document.getElementById('pl-text').focus(); return; }
+    const next = { date: val('pl-date'), time: val('pl-time'), text, note: val('pl-note') };
+    const id = planEdit && planEdit.id;
+    planEdit = null;
+    change(t, `Trip plan: ${id ? 'changed' : 'added'}, ${text}`, () => {
+      t.plan ||= [];
+      const at = t.plan.findIndex((p) => p.id === id);
+      if (at >= 0) Object.assign(t.plan[at], next); else t.plan.push({ id: `p${Date.now()}`, kind: 'plan', by: state.viewer, ...next });
+    });
+  },
+  planDrop: (d, el) => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Tap again to remove'; return; }
+    const t = find(d.id);
+    planEdit = null;
+    change(t, 'Trip plan: removed an item', () => { t.plan = (t.plan || []).filter((p) => p.id !== d.v); });
+  },
   addTrip: () => {
     const title = val('trip-title');
     const from = val('trip-from');
@@ -280,6 +368,22 @@ export const tripActions = {
 };
 
 export const tripInputs = {
+  photoFiles: async (value, d, el, type) => {
+    if (type !== 'change' || !el.files || !el.files.length) return;
+    const files = [...el.files].slice(0, 20);
+    const date = val('ph-day');
+    const caption = val('ph-caption');
+    el.value = '';
+    uploading = files.length;
+    set({});
+    let failed = '';
+    for (const f of files) {
+      try { const p = await addPhoto(d.id, date, files.length === 1 ? caption : '', f); photos.set(d.id, [...(photos.get(d.id) || []), p]); } catch (e) { failed = e.message; }
+      uploading -= 1;
+      set({});
+    }
+    toast(failed ? `Not all were added. ${failed}` : files.length === 1 ? 'Added.' : `Added ${files.length} pictures.`);
+  },
   tripOpen: (checked, d) => { const t = find(d.id); const o = t.open.find((x) => x.id === d.v); change(t, `Trip: ${checked ? 'done' : 'reopened'}, ${o.what}`, () => { o.done = checked; }); },
   tripRate: (value, d, el, type) => {
     if (type !== 'change') return;
@@ -305,4 +409,4 @@ export const tripInputs = {
   },
 };
 
-export const tripUnmount = () => { pending = null; };
+export const tripUnmount = () => { pending = null; planEdit = null; };

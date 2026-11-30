@@ -191,3 +191,38 @@ test('calendar: entries sit under their day, and a person double booked is named
   assert.deepEqual(nextFor(list, 'K', now).map((x) => x.id), ['b', 'a', 'd'], 'what is under way still counts');
   assert.deepEqual(nextFor(list, 'A2', Date.parse(toInstant('2027-01-07', '18:00'))), []);
 });
+
+// Planning inside a trip.
+import { timeKey, fmtWhen, planOn, ideasOf, dayOf as tripDayOf } from '../app/js/engine/trips.js';
+
+test('a trip\'s plan: each day in order, journeys and plans together, ideas apart', () => {
+  const t = trip();
+  t.plan = [
+    { id: 'p1', date: '2027-03-12', time: 'Dinner', text: 'Dinner by the lake' },
+    { id: 'p2', date: '2027-03-12', time: '08:00', text: 'Check out', kind: 'fixed' },
+    { id: 'p3', date: '2027-03-12', time: '', text: 'The old church' },
+    { id: 'p4', date: '', time: '', text: 'A boat trip, if the weather holds' },
+    { id: 'p5', date: '2027-03-12', time: 'Morning', text: 'Market' },
+  ];
+  assert.deepEqual(validateTrip(t), []);
+  assert.deepEqual(planOn(t, '2027-03-12').map((p) => p.id), ['p2', 'p5', 'p1', 'p3'], 'clock times and parts of the day sort together; no time comes last');
+  assert.deepEqual(ideasOf(t).map((p) => p.id), ['p4']);
+  const day = tripDayOf(t, '2027-03-12').map((r) => (r.leg ? r.leg.what : r.item.text));
+  assert.deepEqual(day, ['Check out', 'Train between towns', 'Market', 'Dinner by the lake', 'The old church']);
+  assert.equal(timeKey('9:05'), 545);
+  assert.equal(fmtWhen('15:00'), '3pm');
+  assert.equal(fmtWhen('9:30'), '9:30am');
+  assert.equal(fmtWhen('Morning'), 'Morning');
+  assert.equal(fmtWhen(''), '');
+});
+
+test('a plan that is not well formed is refused', () => {
+  const bad = (plan) => validateTrip({ ...trip(), plan }).length > 0;
+  assert.equal(bad('not a list'), true);
+  assert.equal(bad([{ id: 'p', date: '2027-03-12', text: '' }]), true);
+  assert.equal(bad([{ id: 'p', date: 'tomorrow', text: 'x' }]), true);
+  assert.equal(bad([{ id: 'p', date: '', text: 'x'.repeat(201) }]), true);
+  assert.equal(bad([{ id: 'p', date: '', text: 'x', kind: 'secret' }]), true);
+  assert.equal(bad([{ id: 'p', date: '', text: 'Fine', note: 'Booking ref withheld', ref: 'ABC' }]), true, 'a reference field is refused in the plan too');
+  assert.equal(bad([{ id: 'p', date: '', text: 'Fine' }]), false);
+});

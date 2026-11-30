@@ -1,6 +1,7 @@
 // The family's real calendar: one week at a time, shared by everyone.
 
-import { emit, nameOf } from '../store.js';
+import { state, emit, nameOf } from '../store.js';
+import { dayOf as tripDay, stopOn, fmtClock, fmtWhen } from '../engine/trips.js';
 import { esc, icon, avatar, toast } from '../ui.js';
 import { live, week, addEvent, changeEvent, cancelEvent } from '../api.js';
 import { todaySg, addDay, startOfDay, toInstant, weekOf, byDay, clashes, clockOf, time24, dayLabel, dayOfInstant } from '../engine/cal.js';
@@ -34,6 +35,19 @@ function form(e) {
   </form>`;
 }
 
+// What the family's trips hold on a day. Shown as written, in the local time of the place.
+function tripRows(d) {
+  const out = [];
+  for (const t of state.adventures.trips || []) {
+    if (d < t.from || d > t.to) continue;
+    const stop = stopOn(t, d);
+    const rows = tripDay(t, d);
+    out.push(`<a class="cal-trip" href="#/adventures?trip=${encodeURIComponent(t.id)}"><b>${icon('suitcase-rolling')} ${esc(t.title)}${stop ? `: ${esc(stop.place)}` : ''}</b><span class="meta">Local time. Open the trip ${icon('caret-right')}</span></a>
+      ${rows.map((r) => `<div class="cal-row"><span class="mono cal-time">${r.leg ? (r.leg.time ? fmtClock(r.leg.time) : '') : esc(fmtWhen(r.item.time))}</span><span class="cal-body"><span>${esc(r.leg ? r.leg.what : r.item.text)}</span></span><span></span></div>`).join('')}`);
+  }
+  return out.join('');
+}
+
 function row(e, clash) {
   const mine = e.people.includes(live.me.id);
   return `<div class="cal-row ${mine ? 'mine' : ''}">
@@ -63,7 +77,8 @@ export default {
       ${editing ? form(edit) : ''}
       ${entries == null ? '<p class="meta">Loading the week.</p>' : days.map((d) => `<section class="card flush" aria-label="${dayLabel(d, today)}">
         <div class="item"><h2 class="h3 ${d === today ? 'cal-today' : ''}">${dayLabel(d, today)}</h2></div>
-        <div class="item">${grouped[d].map((e) => row(e, clash[e.id])).join('') || '<span class="meta">Nothing on.</span>'}</div>
+        ${tripRows(d) ? `<div class="item">${tripRows(d)}</div>` : ''}
+        ${grouped[d].length || !tripRows(d) ? `<div class="item">${grouped[d].map((e) => row(e, clash[e.id])).join('') || '<span class="meta">Nothing on.</span>'}</div>` : ''}
       </section>`).join('')}`;
   },
   mount(view, changed) { if (changed) { editing = null; loadWeek(); } },
