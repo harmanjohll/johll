@@ -356,3 +356,10 @@ a.tl-row:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .mem { display: flex; gap: 8px; align-items: flex-start; }
 details.card > summary { cursor: pointer; }
 @media (max-width: 480px) { .rt > li { grid-template-columns: 60px 28px minmax(0, 1fr); } .rt > li > :last-child:not(.rt-body) { grid-column: 3; } }
+
+/* Family notices on the real portal */
+.notices { margin-bottom: 24px; }
+.jcard.notice-new { border-color: var(--accent); }
+.jcard .todo-row { padding: 2px 0; }
+.chip input[type="checkbox"] { accent-color: var(--accent); }
+.live #lock-btn { display: none; }

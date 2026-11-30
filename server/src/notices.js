@@ -60,7 +60,7 @@ async function mine(db, me, id) {
 }
 
 async function shape(db, me, c) {
-  const people = (await db.prepare('SELECT member_id FROM commitment_people WHERE commitment_id = ? ORDER BY member_id').bind(c.id).all()).results.map((r) => r.member_id);
+  const people = (await db.prepare('SELECT p.member_id FROM commitment_people p JOIN members m ON m.id = p.member_id WHERE p.commitment_id = ? ORDER BY m.rowid').bind(c.id).all()).results.map((r) => r.member_id);
   const acked = (await db.prepare('SELECT member_id FROM acks WHERE commitment_id = ?').bind(c.id).all()).results.map((r) => r.member_id);
   const bring = (await db.prepare('SELECT id, label, done_by AS doneBy FROM needs WHERE commitment_id = ? ORDER BY rowid').bind(c.id).all()).results;
   return {

@@ -22,7 +22,11 @@ import know from './views/know.js';
 import adventures from './views/adventures.js';
 import safety from './views/safety.js';
 import connections from './views/connections.js';
+import notice, { noticesBlock, noticeActions } from './views/notice.js';
+import people from './views/people.js';
+import * as api from './api.js';
 
+const HIDDEN = '__hidden';
 const ROUTES = [
   { id: 'home', label: 'Home', icon: 'house', view: home, group: '', tab: true },
   { id: 'week', label: 'Week', icon: 'calendar-blank', view: week, group: '', tab: true },
@@ -42,17 +46,22 @@ const ROUTES = [
   { id: 'history', label: 'History', icon: 'clock-counter-clockwise', view: history, group: 'Look back' },
   { id: 'know', label: 'What I know', icon: 'brain', view: know, group: 'This device' },
   { id: 'names', label: 'Names', icon: 'identification-badge', view: namesView, group: 'This device' },
+  // Reached from Home on the family's own portal; not in the menus.
+  { id: 'notice', label: 'Tell the family', icon: 'megaphone', view: notice, group: HIDDEN },
+  { id: 'people', label: 'People and phones', icon: 'users', view: people, group: HIDDEN },
+  { id: 'join', label: 'Joining', icon: 'link', view: home, group: HIDDEN },
 ];
 const HONEST = 'A prototype. It only works while it is open; reminders that arrive on their own come with the server step. Every time, place and event is invented.';
 
 const app = document.getElementById('app');
 let current = null;
 let lastHash = null;
+let joinError = '';
 let overlay = null;
 
 const routeId = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || 'home');
 const go = (id) => { location.hash = `#/${id}`; };
-const groups = () => [...new Set(ROUTES.map((r) => r.group))];
+const groups = () => [...new Set(ROUTES.map((r) => r.group))].filter((g) => g !== HIDDEN);
 
 function shell() {
   app.innerHTML = `
@@ -89,8 +98,12 @@ function paint() {
   const moved = changed || location.hash !== lastHash;
   lastHash = location.hash;
   current = route.view;
-  view.innerHTML = `<div class="page ${route.id === 'home' ? 'page-home' : ''}">${route.view.render(state)}</div>`;
-  if (route.view.mount) route.view.mount(view, changed);
+  const signedOut = api.live.on && !api.live.me;
+  view.innerHTML = signedOut
+    ? `<div class="page"><header class="head"><h1 class="h1">The family portal</h1><p class="lede">${joinError ? esc(joinError) : 'This phone has not joined yet. Open your own invite link on this phone, or ask a parent to send you one.'}</p></header></div>`
+    : `<div class="page ${route.id === 'home' ? 'page-home' : ''}">${api.live.me && route.id === 'home' ? noticesBlock() : ''}${route.view.render(state)}</div>`;
+  document.body.classList.toggle('live', api.live.on);
+  if (!signedOut && route.view.mount) route.view.mount(view, changed);
   document.title = `${route.label}, Johll`;
   for (const a of document.querySelectorAll('[data-nav]')) {
     const on = a.dataset.nav === route.id || (a.dataset.nav === 'more' && !route.tab);
@@ -132,6 +145,7 @@ function overlayKeys(e) {
 }
 
 function viewerSheet() {
+  if (api.live.me) { go('people'); return; } // On the real portal a phone is one person.
   openOverlay(`<div class="sheet" role="dialog" aria-label="View as">
     <div class="meta" style="padding:8px 12px">Each person has their own Home. View the portal as</div>
     ${state.members.map((m) => `<button data-act="setViewer" data-id="${m.id}" ${m.id === state.viewer ? 'aria-current="true"' : ''}>${avatar(m.id)}<span><b>${esc(nameOf(m.id))}</b> <span class="meta">${esc(m.label)}${m.device ? '' : ', limited phone'}</span></span></button>`).join('')}
@@ -200,6 +214,7 @@ function toggleTheme() {
 }
 
 const globalActions = {
+  ...noticeActions,
   theme: toggleTheme,
   viewerSheet,
   moreSheet: (d, el, e) => { e.preventDefault(); moreSheet(); },
@@ -236,5 +251,34 @@ shell();
 subscribe(paint);
 window.addEventListener('hashchange', () => { closeOverlay(); paint(); });
 // If this device was unlocked before, show names again without asking.
-names.resume().then(async (ok) => { if (ok) { await syncDeviceData(); paint(); } });
+names.resume().then(async (ok) => { if (ok && !api.live.on) { await syncDeviceData(); paint(); } });
+
+// The family's own portal: who this phone belongs to, the family's names, and notices.
+function useServer() {
+  if (!api.live.me) return;
+  names.setNamesForTest(api.namesFromServer());
+  state.viewer = api.live.me.id;
+}
+// Use an invite link, whether the page was opened by it or was already open.
+async function tryJoin() {
+  if (!api.live.on || routeId() !== 'join') return;
+  const token = new URLSearchParams(location.hash.split('?')[1] || '').get('t');
+  if (token && !api.live.me) {
+    try { await api.join(token); joinError = ''; } catch (e) { joinError = e.message; }
+  }
+  window.history.replaceState(null, '', `${location.pathname}#/home`);
+  useServer();
+  paint();
+}
+async function startLive() {
+  if (!(await api.boot())) return;
+  useServer();
+  if (routeId() === 'join') await tryJoin(); else paint();
+  window.addEventListener('hashchange', tryJoin);
+  const again = async () => { if (document.visibilityState === 'visible' && api.live.me) { await api.refresh(); if (routeId() === 'home') paint(); } };
+  document.addEventListener('visibilitychange', again);
+  setInterval(again, 60000);
+}
+window.addEventListener('johll:names', () => { useServer(); paint(); });
+startLive();
 paint();

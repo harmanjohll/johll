@@ -92,11 +92,15 @@ After a scan of the best assistants, safety apps and integrations (see `docs/res
 
 * **Phase 1 has begun, with Harman's sign off.** The trigger was a plain need: a notice for the whole family (what, when, where, what to bring, things to note) must reach every phone. Nothing in the browser alone can do that.
 * **The server lives in `server/`**: one Worker (`server/src/worker.js`) and a D1 database (`server/schema.sql`). It answers `/api` and serves the app's own files from the same address. Its logic is plain modules with tests that run against a local database stand in (`tests/server.test.js`).
-* **Sign in is by personal invite link**, as section 9 says: a link works once and binds one device; tokens are stored only as hashes; only a parent invites; a parent can remove any device. A setup key, held as a secret, names the household once and is useless after the first device has joined.
+* **Sign in is by personal invite link**, as section 9 says: a link works once and binds one device; tokens are stored only as hashes; only a parent invites; a parent can remove any device. The first link comes from a manual GitHub job, "Set up the household", which prints it once in the private run log and does nothing once any phone has joined. There is no setup key.
+* **Names on the real portal are typed in the app by a parent** and live in the database, never in the repo. The family code and the encrypted names file belong to the public demo only.
 * **A notice is a commitment** with people, one named owner, needs (the bring list) and acknowledgements. Posting it counts as having seen it. The reminder plan is code: at once, 7pm the evening before, one hour before, and a chase to the owner three hours before only if someone has not answered.
-* **Deploys run from GitHub** (`.github/workflows/deploy.yml`) using repository secrets, so no Cloudflare token passes through a chat. The job does nothing until the secrets exist.
-* **Two sites from now on.** GitHub Pages stays the public demo with invented data. The Worker's address is the real portal, and real family data lives only there, behind sign in.
-* **Not yet built:** notifications when the app is closed (web push and the minute job), and the app's own screens for sign in and notices. Until those land, the server is reachable but the app does not use it.
+* **Deploys run from GitHub** (`.github/workflows/deploy.yml`, `server/deploy.sh`) using one repository secret, the Cloudflare token, so it never passes through a chat. The job does nothing until the secret exists.
+* **Two sites from now on.** GitHub Pages stays the public demo with invented data. The Worker's address is the real portal, and real family data lives only there, behind sign in. The app asks `/api/health` on load: no answer means the demo, and nothing changes there.
+* **On the real portal, a phone is one person.** The viewer switch gives way to "People and phones". Notices are real and sit at the top of Home, marked "Real, shared"; the week, dinner and the rest remain the invented sample and stay marked as such until they move to the server.
+* **Built:** the server core, the app's sign in by link, the notice form and cards (`app/js/views/notice.js`), and people and phones (`app/js/views/people.js`). Checked against a local stand in for the server, never yet on Cloudflare or a real phone.
+* **Not yet built:** notifications when the app is closed (web push and the minute job). Until then a notice is seen when the portal is opened, and the app refreshes each minute while open.
+* **Tuesday** (Harman's personal assistant) was surveyed: it has no way to reach a phone, so nothing there replaces this work. To reuse later: its Google Cloud project, with a separate sign in client limited to Drive and Calendar. Once the portal can notify phones, Tuesday may send through the portal. The two do not share a server, a key or a sign in.
 
 ## 6. Principles
 

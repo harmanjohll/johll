@@ -139,10 +139,10 @@ test('a notice reaches everyone it is for, with its details and a reason', async
   assert.equal(made.status, 201);
   const n = made.data.notice;
   assert.equal(n.startsAt, '2027-01-06T07:00:00.000Z');
-  assert.deepEqual(n.people, ['A1', 'A2', 'H', 'K'], 'with nobody named, it is for the whole family');
+  assert.deepEqual(n.people, ['H', 'K', 'A1', 'A2'], 'with nobody named, it is for the whole family');
   assert.deepEqual(n.bring.map((b) => b.label), ['Tote bags', 'Own bottle']);
   assert.deepEqual(n.acked, ['H'], 'posting it counts as having seen it');
-  assert.deepEqual(n.waiting, ['A1', 'A2', 'K']);
+  assert.deepEqual(n.waiting, ['K', 'A1', 'A2']);
   const forK = (await p.call('GET', '/api/notices', { cookie: who.K })).data.notices[0];
   assert.equal(forK.why, 'You own this');
   assert.equal(forK.mineToAck, true);
