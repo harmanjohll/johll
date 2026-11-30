@@ -2,12 +2,22 @@
 
 import { emit, nameOf } from '../store.js';
 import { esc, icon, avatar, toast } from '../ui.js';
-import { live, devices, invite, removeDevice, saveNames, signOut } from '../api.js';
+import { live, devices, invite, removeDevice, saveNames, signOut, alertState, alertsOn, alertsOff, alertTest } from '../api.js';
 
 let phones = null;
 let link = null; // { member, url }
+let alerts = null; // Where this phone stands on alerts.
 
-const load = () => devices().then((d) => { phones = d; emit(); }, (e) => toast(e.message));
+const ALERT_TEXT = {
+  on: 'On. This phone is told when the family needs you, even when the portal is closed.',
+  off: 'Off. You see what is new only when you open the portal.',
+  refused: 'This phone has refused alerts for the portal. To change that, allow notifications for this site in the phone\'s settings, then come back.',
+  install: 'On an iPhone, first add the portal to the home screen: tap Share, then "Add to Home Screen". Open it from there and come back to this page.',
+  cannot: 'This browser cannot show alerts. Try the phone\'s main browser.',
+};
+const checkAlerts = () => alertState().then((a) => { alerts = a; emit(); });
+
+const load = () => { checkAlerts(); return devices().then((d) => { phones = d; emit(); }, (e) => toast(e.message)); };
 const seen = (iso) => (iso ? new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : 'never');
 
 export default {
@@ -16,6 +26,12 @@ export default {
     const parent = live.me.role === 'adult';
     return `<p><a href="#/home">${icon('arrow-left')} Home</a></p>
       <header class="head"><h1 class="h1">People and phones</h1><p class="lede">Each phone belongs to one person and joins by a link that works once. A parent can remove any phone.</p></header>
+      <section class="card stack" aria-label="Alerts on this phone">
+        <h2 class="h2">${icon('bell')} Alerts on this phone</h2>
+        <p>${alerts ? ALERT_TEXT[alerts] : 'Checking.'}</p>
+        <div class="cluster">${alerts === 'off' ? `<button class="btn primary" data-act="alertsOn">Turn on alerts</button>` : ''}${alerts === 'on' ? `<button class="btn" data-act="alertsTest">Send me a test</button><button class="btn quiet" data-act="alertsOff">Turn off</button>` : ''}</div>
+        <p class="meta">You are told when a notice is posted for you, the evening before, and an hour before. Each alert says why you are being told.</p>
+      </section>
       ${live.members.map((m) => {
     const own = (phones || []).filter((p) => p.member === m.id);
     return `<section class="card stack" aria-label="${esc(nameOf(m.id))}">
@@ -30,6 +46,9 @@ export default {
   },
   mount(view, changed) { if (changed && live.me) { phones = null; link = null; load(); } },
   actions: {
+    alertsOn: (d, el) => { el.disabled = true; alertsOn().then(() => { toast('Alerts are on for this phone.'); checkAlerts(); }, (e) => { toast(e.message); checkAlerts(); }); },
+    alertsOff: () => alertsOff().then(() => { toast('Alerts are off for this phone.'); checkAlerts(); }, (e) => toast(e.message)),
+    alertsTest: () => alertTest().then((n) => toast(n ? 'Sent. It should arrive in a moment.' : 'Nothing was sent: this phone is not registered. Turn alerts off and on again.'), (e) => toast(e.message)),
     phoneInvite: (d) => invite(d.id).then((url) => { link = { member: d.id, url }; emit(); }, (e) => toast(e.message)),
     phoneShare: async () => {
       try { if (navigator.share) await navigator.share({ text: 'Your link to the family portal. Open it on your own phone.', url: link.url }); else { await navigator.clipboard.writeText(link.url); toast('Copied.'); } } catch (e) { /* Closed. */ }

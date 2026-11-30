@@ -47,8 +47,8 @@ export function noticesBlock() {
     <div class="between"><h2 class="h2">${icon('megaphone')} For the family</h2><span class="badge accent">Real, shared</span></div>
     ${live.error ? `<div class="banner amber">${icon('warning')}<div>${esc(live.error)}</div></div>` : ''}
     ${live.notices.map(card).join('') || `<p class="meta">Nothing posted. ${kid ? '' : 'Tell the family something and it appears on every phone.'}</p>`}
-    <div class="cluster"><a class="btn primary" href="#/notice">${icon('plus')}Tell the family</a>${me.role === 'adult' ? `<a class="btn" href="#/people">${icon('users')}People and phones</a>` : ''}</div>
-    <p class="meta">A notice reaches every signed in phone the next time it opens the portal.</p>
+    <div class="cluster"><a class="btn primary" href="#/notice">${icon('plus')}Tell the family</a><a class="btn" href="#/people">${icon(me.role === 'adult' ? 'users' : 'bell')}${me.role === 'adult' ? 'People and phones' : 'Alerts and phones'}</a></div>
+    <p class="meta">A notice reaches a phone at once if its alerts are on, and otherwise the next time it opens the portal.</p>
   </section>`;
 }
 

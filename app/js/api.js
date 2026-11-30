@@ -124,3 +124,42 @@ export const week = async (from, to) => (await call('GET', `week?from=${encodeUR
 export const addEvent = async (input) => (await call('POST', 'events', input)).entry;
 export const changeEvent = async (id, input) => (await call('POST', `events/${id}`, input)).entry;
 export const cancelEvent = (id) => call('POST', `events/${id}/cancel`);
+
+// Alerts when the portal is closed. The phone must agree, and on an iPhone the portal
+// must first be on the home screen.
+const pushable = () => typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && 'PushManager' in window && 'Notification' in window;
+const installed = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const keyBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+// Where this phone stands: 'on', 'off', 'refused', 'install' (iPhone, not yet on the home
+// screen), or 'cannot' (this browser has no alerts).
+export async function alertState() {
+  if (!pushable()) return isApple() && !installed() ? 'install' : 'cannot';
+  if (Notification.permission === 'denied') return 'refused';
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    return sub && Notification.permission === 'granted' ? 'on' : 'off';
+  } catch (e) { return 'off'; }
+}
+
+export async function alertsOn() {
+  const { key } = await call('GET', 'push/key');
+  if (!key) throw new Error('Alerts are not set up on the server yet.');
+  const asked = await Notification.requestPermission();
+  if (asked !== 'granted') throw new Error(asked === 'denied' ? 'This phone has refused alerts. Allow them for this site in the phone\'s settings.' : 'Alerts were not allowed.');
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  await call('POST', 'push', { subscription: sub.toJSON() });
+}
+
+export async function alertsOff() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (sub) await sub.unsubscribe();
+  await call('POST', 'push', { subscription: null });
+}
+
+export const alertTest = async () => (await call('POST', 'push/test')).sent;

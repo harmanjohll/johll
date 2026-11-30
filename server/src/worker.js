@@ -6,6 +6,7 @@ import * as auth from './auth.js';
 import * as notices from './notices.js';
 import { runDue } from './reminders.js';
 import * as docs from './docs.js';
+import { sendPush, publicKeyOf } from './push.js';
 
 const COOKIE = 'jp';
 const YEAR = 31536000;
@@ -50,9 +51,19 @@ export async function handle(request, env, now = Date.now()) {
     const invite = await auth.createInvite(db, now, me.id, body.member);
     return json({ invite: `${url.origin}/#/join?t=${invite.token}`, member: invite.member, expires: invite.expires });
   }
+  // Alerts: the phone asks for the sender's public key, then hands over its subscription.
+  if (path === '/api/push/key' && method === 'GET') return json({ key: env.VAPID_PRIVATE ? publicKeyOf(JSON.parse(env.VAPID_PRIVATE)) : null });
   if (path === '/api/push' && method === 'POST') {
-    await db.prepare('UPDATE devices SET push = ? WHERE id = ?').bind(body.subscription ? JSON.stringify(body.subscription) : null, me.device).run();
+    const sub = body.subscription;
+    const ok = sub == null || (typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint) && sub.endpoint.length < 1000 && sub.keys && typeof sub.keys.p256dh === 'string' && typeof sub.keys.auth === 'string');
+    if (!ok) throw new Refused(400, 'That is not a valid subscription.');
+    await db.prepare('UPDATE devices SET push = ? WHERE id = ?').bind(sub ? JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }) : null, me.device).run();
     return json({ ok: true });
+  }
+  // A person can send themselves one alert, to see that it arrives.
+  if (path === '/api/push/test' && method === 'POST') {
+    const n = await sendPush({ ...env, PORTAL_ORIGIN: url.origin }, me.id, { title: 'Alerts are working', body: 'This phone will be told when the family needs you.', why: 'Why: you asked for a test' }, now);
+    return json({ sent: n });
   }
 
   if (path === '/api/notices' && method === 'GET') return json({ notices: await notices.listNotices(db, now, me) });
@@ -91,6 +102,7 @@ export async function handle(request, env, now = Date.now()) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    env = { ...env, PORTAL_ORIGIN: env.PORTAL_ORIGIN || url.origin };
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try { return await handle(request, env); } catch (e) {
       if (e instanceof Refused) return json({ error: e.message }, e.status);
@@ -100,7 +112,6 @@ export default {
   },
   // Every minute, once notifications are switched on (see wrangler.toml).
   async scheduled(event, env, ctx) {
-    const { sendPush } = await import('./push.js');
     ctx.waitUntil(runDue(env.DB, Date.now(), (r, msg) => sendPush(env, r.member_id, msg)));
   },
 };
