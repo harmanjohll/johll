@@ -5,6 +5,35 @@ import { randomToken, hashToken, iso, CODES, Refused, audit } from './util.js';
 
 const INVITE_DAYS = 7;
 
+// First visit only. The setup phrase is a secret the owner invents; typing it once makes
+// that phone the first parent's. It is refused for good once any phone has joined, and
+// wrong guesses are limited, so the phrase cannot be worked out by trying.
+const CLAIM_TRIES = 5;
+function samePhrase(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+export const isFresh = async (db) => (await db.prepare('SELECT COUNT(*) AS n FROM devices').first()).n === 0;
+
+export async function claim(db, now, secret, phrase, label = '') {
+  if (!(await isFresh(db))) throw new Refused(409, 'The portal is already set up. Ask a parent for an invite link.');
+  if (typeof secret !== 'string' || secret.length < 12) throw new Refused(503, 'The setup phrase has not been set on the server yet.');
+  const recent = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE what = 'claim refused' AND at > ?").bind(iso(now - 3600000)).first();
+  if (recent.n >= CLAIM_TRIES) throw new Refused(429, 'Too many tries. Wait an hour, then try again.');
+  if (!samePhrase(String(phrase || ''), secret)) { await audit(db, now, null, 'claim refused'); throw new Refused(403, 'That is not the setup phrase.'); }
+  await db.prepare("INSERT OR IGNORE INTO members (id, role, has_device) VALUES ('H', 'adult', 1), ('K', 'adult', 1), ('A1', 'child', 1), ('A2', 'child', 0)").run();
+  const session = randomToken();
+  const id = randomToken(8);
+  // One statement decides the winner if two phones try at the same moment.
+  const made = await db.prepare("INSERT INTO devices (id, member_id, token_hash, label, created_at, last_seen) SELECT ?, 'H', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM devices)")
+    .bind(id, await hashToken(session), String(label).slice(0, 60), iso(now), iso(now)).run();
+  if (made.meta.changes !== 1) throw new Refused(409, 'The portal is already set up. Ask a parent for an invite link.');
+  await audit(db, now, 'H', 'portal claimed', id);
+  return { session, device: id, member: 'H' };
+}
+
 // Names are typed in the app by a parent and live only in the database.
 export async function setNames(db, now, me, list) {
   if (me.role !== 'adult') throw new Refused(403, 'Only a parent can change names.');

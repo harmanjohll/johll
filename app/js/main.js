@@ -100,7 +100,8 @@ function paint() {
   current = route.view;
   const signedOut = api.live.on && !api.live.me;
   view.innerHTML = signedOut
-    ? `<div class="page"><header class="head"><h1 class="h1">The family portal</h1><p class="lede">${joinError ? esc(joinError) : 'This phone has not joined yet. Open your own invite link on this phone, or ask a parent to send you one.'}</p></header></div>`
+    ? `<div class="page"><header class="head"><h1 class="h1">The family portal</h1><p class="lede">${joinError ? esc(joinError) : api.live.fresh ? 'Nobody has joined yet. If this is your portal, type the setup phrase you chose. It is asked for once, ever.' : 'This phone has not joined yet. Open your own invite link on this phone, or ask a parent to send you one.'}</p></header>
+      ${api.live.fresh ? `<form class="card stack" onsubmit="return false"><label class="field">Setup phrase<input id="claim-phrase" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label><div class="cluster"><button class="btn primary" type="button" data-act="claimPortal">Set up the portal</button></div></form>` : ''}</div>`
     : `<div class="page ${route.id === 'home' ? 'page-home' : ''}">${api.live.me && route.id === 'home' ? noticesBlock() : ''}${route.view.render(state)}</div>`;
   document.body.classList.toggle('live', api.live.on);
   if (!signedOut && route.view.mount) route.view.mount(view, changed);
@@ -214,6 +215,12 @@ function toggleTheme() {
 }
 
 const globalActions = {
+  claimPortal: async (d, el) => {
+    const input = document.getElementById('claim-phrase');
+    if (!input.value) { input.focus(); return; }
+    el.disabled = true;
+    try { await api.claim(input.value); joinError = ''; useServer(); go('people'); paint(); toast('The portal is yours. Name the family, then invite the other phones.'); } catch (e) { joinError = e.message; paint(); }
+  },
   ...noticeActions,
   theme: toggleTheme,
   viewerSheet,

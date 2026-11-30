@@ -2,7 +2,7 @@
 // stays false and nothing else in the app changes. On the real portal, this holds who
 // this phone belongs to and the family's notices.
 
-export const live = { on: false, me: null, members: [], notices: [], error: '' };
+export const live = { on: false, fresh: false, me: null, members: [], notices: [], error: '' };
 
 async function call(method, path, body) {
   const res = await fetch(`/api/${path}`, { method, credentials: 'same-origin', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -17,6 +17,7 @@ export async function boot() {
     const res = await fetch('/api/health', { credentials: 'same-origin' });
     const data = res.ok ? await res.json().catch(() => null) : null;
     live.on = Boolean(data && data.ok === true);
+    live.fresh = Boolean(data && data.fresh);
   } catch (e) { live.on = false; }
   if (live.on) await whoAmI();
   return live.on;
@@ -37,9 +38,17 @@ export async function refresh() {
   try { live.notices = (await call('GET', 'notices')).notices; live.error = ''; } catch (e) { if (e.status === 401) live.me = null; else live.error = e.message; }
 }
 
+const deviceLabel = () => (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Computer');
+
+// First visit only: the setup phrase makes this phone the first parent's.
+export async function claim(phrase) {
+  await call('POST', 'claim', { phrase, label: deviceLabel() });
+  live.fresh = false;
+  return whoAmI();
+}
+
 export async function join(token) {
-  const label = /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Computer';
-  await call('POST', 'join', { token, label });
+  await call('POST', 'join', { token, label: deviceLabel() });
   return whoAmI();
 }
 

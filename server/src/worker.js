@@ -21,7 +21,12 @@ export async function handle(request, env, now = Date.now()) {
   if (method !== 'GET' && request.headers.get('origin') && request.headers.get('origin') !== url.origin) throw new Refused(403, 'Not from the portal.');
   const body = method === 'POST' ? await request.json().catch(() => ({})) : {};
 
-  if (path === '/api/health') return json({ ok: true });
+  // fresh: nobody has joined yet, so the app offers the setup phrase instead of "ask a parent".
+  if (path === '/api/health') return json({ ok: true, fresh: await auth.isFresh(db) });
+  if (path === '/api/claim' && method === 'POST') {
+    const claimed = await auth.claim(db, now, env.SETUP_PHRASE, body.phrase, body.label);
+    return json({ member: claimed.member }, 200, { 'set-cookie': setCookie(claimed.session, YEAR) });
+  }
   if (path === '/api/join' && method === 'POST') {
     const joined = await auth.join(db, now, body.token, body.label);
     return json({ member: joined.member }, 200, { 'set-cookie': setCookie(joined.session, YEAR) });

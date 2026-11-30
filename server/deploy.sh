@@ -15,6 +15,6 @@ test -n "$id"
 sed -i "s/SET_BY_DEPLOY/$id/" wrangler.toml
 
 $W d1 execute johll --remote --file schema.sql --yes >/dev/null
-$W deploy | tee deploy.log
-grep -o 'https://[a-z0-9.-]*workers\.dev' deploy.log | head -1 > portal-url.txt
-test -s portal-url.txt
+$W deploy
+# The setup phrase goes straight from the secret store to the Worker; it is never printed.
+if [ -n "${SETUP_PHRASE:-}" ]; then printf '%s' "$SETUP_PHRASE" | $W secret put SETUP_PHRASE >/dev/null; fi
