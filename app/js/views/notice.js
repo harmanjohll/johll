@@ -48,7 +48,7 @@ export function noticesBlock() {
     ${live.error ? `<div class="banner amber">${icon('warning')}<div>${esc(live.error)}</div></div>` : ''}
     ${live.notices.map(card).join('') || `<p class="meta">Nothing posted. ${kid ? '' : 'Tell the family something and it appears on every phone.'}</p>`}
     <div class="cluster"><a class="btn primary" href="#/notice">${icon('plus')}Tell the family</a>${me.role === 'adult' ? `<a class="btn" href="#/people">${icon('users')}People and phones</a>` : ''}</div>
-    <p class="meta">Notices are real and reach every signed in phone when it opens the portal. Everything below is still the invented sample week.</p>
+    <p class="meta">A notice reaches every signed in phone the next time it opens the portal.</p>
   </section>`;
 }
 

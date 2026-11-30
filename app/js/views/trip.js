@@ -4,6 +4,7 @@
 import { state, set, commit, member, nameOf, saveAdventures, todayIso, dayToIso } from '../store.js';
 import { esc, icon, avatar, toast, download, plural, worksBadge } from '../ui.js';
 import { isUnlocked, sealFamily, openFamily } from '../names.js';
+import { live } from '../api.js';
 import {
   tripStatus, daysUntil, nights, tripDays, openItems, stopOn, legsOn, nextLeg, stopAverage, tripFavourite,
   validateTrip, importPlan, applyImport, timeline, fmtIso, fmtSpan, fmtClock, isIso, diffDays,
@@ -52,7 +53,7 @@ export function tripsSection() {
     ${pending ? importPreview() : ''}
     <div class="item stack">
       <form class="cluster"><label class="sr" for="trip-title">Name of the trip</label><input class="input" id="trip-title" style="flex:2;min-width:160px" type="text" maxlength="60" placeholder="A new trip"><label class="sr" for="trip-from">First day</label><input class="input" id="trip-from" style="width:150px" type="date"><label class="sr" for="trip-to">Last day</label><input class="input" id="trip-to" style="width:150px" type="date"><button class="btn" type="button" data-act="addTrip">${icon('plus')}Add</button></form>
-      <div class="between"><label class="btn small" for="trip-file">${icon('upload-simple')}Open a trip file</label><input class="sr" id="trip-file" type="file" accept=".johll,application/json" data-on="tripFile"><span class="meta">A trip planned elsewhere arrives as a sealed file that only this family's devices can open.</span></div>
+      <div class="between"><label class="btn small" for="trip-file">${icon('upload-simple')}Open a trip file</label><input class="sr" id="trip-file" type="file" accept=".johll,.json,application/json" data-on="tripFile"><span class="meta">${live.me ? 'A trip planned elsewhere arrives as a file. Once opened here it is on every phone.' : 'A trip planned elsewhere arrives as a sealed file that only this family\'s devices can open.'}</span></div>
       <div class="between"><span class="meta">Forward a booking email and have the portal read it</span>${worksBadge('later')}</div>
     </div>
   </section>`;
@@ -187,10 +188,10 @@ export function tripPage(id) {
       ${links.length ? `<div class="item cluster">${links.map((l) => `<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">${icon('arrow-square-out')}${esc(l.label)}</a>`).join('')}</div>` : ''}
     </section>
     ${memoriesBlock(t, today, status)}
-    <section class="card stack" aria-label="Share with the family">
-      <h2 class="h2">${icon('share-network')} Pass it on</h2>
-      <p class="meta">Until the family's shared store exists, each phone keeps its own copy. Save the trip as a sealed file and send it; only this family's signed in devices can open it. The newest version wins, and the portal always asks first.</p>
-      <div class="cluster"><button class="btn" data-act="tripExport" data-id="${t.id}">${icon('download-simple')}Save as a sealed file</button><span class="meta">Version ${t.rev || 0}</span></div>
+    <section class="card stack" aria-label="Keep a copy">
+      <h2 class="h2">${icon(live.me ? 'download-simple' : 'share-network')} ${live.me ? 'Keep a copy' : 'Pass it on'}</h2>
+      <p class="meta">${live.me ? 'This trip is shared: every signed in phone sees the same one. You can also save a plain copy to keep outside the portal.' : 'Until the family\'s shared store exists, each phone keeps its own copy. Save the trip as a sealed file and send it; only this family\'s signed in devices can open it. The newest version wins, and the portal always asks first.'}</p>
+      <div class="cluster"><button class="btn" data-act="tripExport" data-id="${t.id}">${icon('download-simple')}${live.me ? 'Save a copy' : 'Save as a sealed file'}</button><span class="meta">Version ${t.rev || 0}</span></div>
     </section>
     ${isAdult() ? editBlock(t) : ''}`;
 }
@@ -223,6 +224,7 @@ export const tripActions = {
   },
   tripExport: async (d) => {
     const t = find(d.id);
+    if (live.me) { download(`${t.id}.json`, JSON.stringify(t, null, 2), 'application/json'); toast('Saved a copy to this device.'); return; }
     if (t.sample) { toast('This is a sample. Only your own trips can be saved as a file.'); return; }
     const box = await sealFamily('trip', t);
     if (!box) { toast('Sign in first. A trip file is sealed with the family key.'); return; }
@@ -288,9 +290,13 @@ export const tripInputs = {
     if (type !== 'change' || !el.files || !el.files[0]) return;
     const file = el.files[0];
     el.value = '';
-    if (!isUnlocked()) { toast('Sign in first. Trip files open only on a signed in family device.'); return; }
+    if (!live.me && !isUnlocked()) { toast('Sign in first. Trip files open only on a signed in family device.'); return; }
     let trip;
-    try { trip = await openFamily('trip', JSON.parse(await file.text())); } catch (e) { toast('This file could not be opened. It was not made for this family, or it is damaged.'); return; }
+    try {
+      const read = JSON.parse(await file.text());
+      // On the family's own portal a plain trip file is accepted: the portal itself is the lock.
+      trip = live.me && !read.johll ? read : await openFamily('trip', read);
+    } catch (e) { toast('This file could not be opened. It was not made for this family, or it is damaged.'); return; }
     const problems = validateTrip(trip);
     if (problems.length) { toast(`This trip file was refused. ${problems[0]}`); return; }
     delete trip.sample;

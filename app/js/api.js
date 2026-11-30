@@ -2,12 +2,12 @@
 // stays false and nothing else in the app changes. On the real portal, this holds who
 // this phone belongs to and the family's notices.
 
-export const live = { on: false, fresh: false, me: null, members: [], notices: [], error: '' };
+export const live = { on: false, fresh: false, me: null, members: [], notices: [], favourites: {}, error: '' };
 
 async function call(method, path, body) {
   const res = await fetch(`/api/${path}`, { method, credentials: 'same-origin', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(data.error || 'The portal could not be reached.'); e.status = res.status; throw e; }
+  if (!res.ok) { const e = new Error(data.error || 'The portal could not be reached.'); e.status = res.status; e.current = data.current; throw e; }
   return data;
 }
 
@@ -70,3 +70,57 @@ export function namesFromServer() {
   for (const m of live.members) people[m.id] = { formal: m.formal || m.family || m.id, family: m.family || m.formal || m.id, by: {} };
   return { people };
 }
+
+// Shared family documents: trips, quests, places and favourites. `known` remembers the
+// revision and content of each as the server last gave it, so only what changed is sent.
+const known = new Map(); // id -> { kind, rev, json }
+const remember = (doc) => known.set(doc.id, { kind: doc.kind, rev: doc.rev, json: JSON.stringify(doc.body) });
+
+export async function loadDocs() {
+  const { docs } = await call('GET', 'docs');
+  known.clear();
+  docs.forEach(remember);
+  const of = (kind) => docs.filter((d) => d.kind === kind).map((d) => d.body);
+  live.favourites = Object.fromEntries(docs.filter((d) => d.kind === 'favourites').map((d) => [d.id.replace(/^fav-/, ''), d.body.items]));
+  return { sample: false, trips: of('trip').sort((a, b) => a.from.localeCompare(b.from)), quests: of('quest'), places: of('place') };
+}
+
+async function saveOne(id, kind, body) {
+  const before = known.get(id);
+  const json = JSON.stringify(body);
+  if (before && before.json === json) return null;
+  remember((await call('POST', `docs/${id}`, { kind, body, rev: before ? before.rev : 0 })).doc);
+  return id;
+}
+
+// Send whatever changed in the adventures to the server, one after another. If someone
+// else changed the same thing first, theirs is kept and the caller is told which.
+let queue = Promise.resolve();
+export function pushAdventures(adv) {
+  const run = async () => {
+    const lost = [];
+    const want = [...adv.trips.map((t) => [t.id, 'trip', t]), ...adv.quests.map((q) => [q.id, 'quest', q]), ...adv.places.map((p) => [p.id, 'place', p])];
+    for (const [id, kind, body] of want) {
+      try { await saveOne(id, kind, body); } catch (e) { if (e.status === 409) lost.push(body.title || body.where || id); else throw e; }
+    }
+    const ids = new Set(want.map((w) => w[0]));
+    for (const [id, k] of [...known]) {
+      if (k.kind === 'favourites' || ids.has(id)) continue;
+      try { await call('POST', `docs/${id}/remove`, { rev: k.rev }); known.delete(id); } catch (e) { if (e.status === 409) lost.push(id); else if (e.status !== 404) throw e; }
+    }
+    return lost;
+  };
+  queue = queue.then(run, run);
+  return queue;
+}
+
+export async function saveFavourites(owner, items) {
+  await saveOne(`fav-${owner}`, 'favourites', { items });
+  live.favourites = { ...live.favourites, [owner]: items };
+}
+
+// The family calendar.
+export const week = async (from, to) => (await call('GET', `week?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)).entries;
+export const addEvent = async (input) => (await call('POST', 'events', input)).entry;
+export const changeEvent = async (id, input) => (await call('POST', `events/${id}`, input)).entry;
+export const cancelEvent = (id) => call('POST', `events/${id}/cancel`);

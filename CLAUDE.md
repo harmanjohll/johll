@@ -112,6 +112,9 @@ Harman called a halt: the project had become too complicated. The definition he 
 * **Build order:** close the security hole; show only the five sections on the real portal; shared trips and adventures; calendar; favourites; alerts to closed phones last.
 * **It is switched on after the family's December trip**, not before. Nothing is merged or deployed without Harman.
 * **No Google link and no AI in version 1.** Considered and set aside for now: a Google Family calendar as the messenger, Notion as a ready made alternative. Notion remains the honest fallback if looking after software proves unwelcome.
+* **Built on 30 November 2026, on the branch, not yet deployed:** all five sections. Shared documents on the server (`server/src/docs.js`: trips, quests, places, favourites; a save from an older revision is refused and answered with the other copy, and the app then shows theirs and asks for the change again). Real calendar entries (`listWeek`, `updateEvent` in `server/src/notices.js`; `app/js/engine/cal.js`; `app/js/views/calendar.js`) with double bookings named. Favourites (`app/js/views/favourites.js`): each person keeps their own; a parent keeps the list for the child with no phone. Home on the real portal (`app/js/views/live-home.js`). The real portal's navigation is Home, Calendar, Adventures, Favourites; the demo's other screens cannot be reached there.
+* **Still not built:** alerts to closed phones (web push and the minute job). Until then, people see what is new when they open the portal.
+* **Checked how:** 95 unit tests; three browser phones against a local stand in for the server, through every section, with accessibility checks in light and dark. Never yet on Cloudflare or a real phone.
 * **Harman builds to understand.** Process and product both matter; explanations should make the machinery clear, in plain words.
 
 ## 6. Principles

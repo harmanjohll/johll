@@ -1,12 +1,13 @@
 // Adventures: quests the family works through together, and places it has been.
 // What the family adds is real family data, so it stays on this device only, encrypted.
 
-import { state, set, commit, member, nameOf, saveAdventures } from '../store.js';
+import { state, set, commit, member, nameOf, saveAdventures, loadShared } from '../store.js';
 import { esc, icon, avatar, toast } from '../ui.js';
 import { dayOf, fmtTime, fmtDayDate, DAYS } from '../engine/time.js';
 import { progress, average, favourite, nextStop } from '../engine/adventures.js';
 import { bestWindow } from '../engine/freetime.js';
 import { isUnlocked } from '../names.js';
+import { live } from '../api.js';
 import { tripParam, tripPage, tripsSection, timelineSection, tripActions, tripInputs, tripUnmount } from './trip.js';
 
 let rating = null; // The stop being marked as visited: { quest, stop }
@@ -78,17 +79,18 @@ export default {
     const planned = next && state.commitments.some((c) => c.questStop === next.stop.id && c.status !== 'cancelled');
     const window = next && !planned ? bestWindow(state.commitments, state.members.map((m) => m.id), [5, 6].filter((d) => d >= day)) : null;
     let notice;
-    if (adv.sample) notice = `<div class="banner">${icon('info')}<div><b>These are samples.</b> Every stall, date and rating here is invented, to show how it works. Clear them to start your own; anything added while the samples are showing is not kept.<div style="margin-top:8px"><button class="btn small" data-act="clearSamples">Clear the samples and start ours</button></div></div></div>`;
+    if (live.me) notice = `<div class="banner">${icon('users')}<div><b>Shared with the family.</b> What anyone adds here is on every signed in phone.</div></div>`;
+    else if (adv.sample) notice = `<div class="banner">${icon('info')}<div><b>These are samples.</b> Every stall, date and rating here is invented, to show how it works. Clear them to start your own; anything added while the samples are showing is not kept.<div style="margin-top:8px"><button class="btn small" data-act="clearSamples">Clear the samples and start ours</button></div></div></div>`;
     else if (isUnlocked()) notice = `<div class="banner">${icon('lock')}<div><b>Yours, and on this device only.</b> What you add is encrypted and kept in this browser. It is not on the published site, and the other phones cannot see it until the server exists.</div></div>`;
     else notice = `<div class="banner amber">${icon('warning')}<div><b>Sign in to keep what you add.</b> This device is locked, so anything added now is forgotten when the page closes.</div></div>`;
     return `
       <header class="head">
         <h1 class="h1">Adventures</h1>
-        <p class="lede">Trips, things to work through together, and one timeline of where you have been. The portal watches for a time when everyone is free and offers the next stop.</p>
+        <p class="lede">Trips, things to work through together, and one timeline of where you have been.</p>
       </header>
       ${notice}
       ${tripsSection()}
-      ${next && window ? `<div class="banner">${icon('compass')}<div><b>${DAYS[window.day]} from ${fmtTime(window.from)} is free for everyone.</b> Next on "${esc(next.quest.title)}": ${esc(next.stop.place)}, ${esc(next.stop.area)}.
+      ${next && window && !live.me ? `<div class="banner">${icon('compass')}<div><b>${DAYS[window.day]} from ${fmtTime(window.from)} is free for everyone.</b> Next on "${esc(next.quest.title)}": ${esc(next.stop.place)}, ${esc(next.stop.area)}.
         ${member(v).adult ? `<div style="margin-top:8px"><button class="btn small primary" data-act="plan" data-id="${next.quest.id}|${next.stop.id}" data-v="${window.day}|${window.from}">Plan it</button></div>` : ''}</div></div>` : ''}
       <div class="cols even">${adv.quests.map(questCard).join('')}</div>
       <section class="card stack" aria-label="Start a quest">
@@ -97,6 +99,8 @@ export default {
       </section>
       ${timelineSection()}`;
   },
+  // Opening the screen fetches what the others have added since.
+  mount(view, changed) { if (changed && live.me) loadShared().catch(() => {}); },
   unmount() { rating = null; tripUnmount(); },
   inputs: tripInputs,
   actions: {
