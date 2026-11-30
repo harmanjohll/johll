@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as sample from '../app/js/data/sample.js';
+import { abs, hm, WEEK_START_UTC } from '../app/js/engine/time.js';
+import {
+  tripStatus, daysUntil, nights, tripDays, openItems, stopOn, legsOn, nextLeg, stopAverage, tripFavourite,
+  validateTrip, importPlan, applyImport, timeline, currentTrip, fmtIso, fmtSpan, fmtClock, isIso, addDays, isoOf,
+} from '../app/js/engine/trips.js';
+import { brief, childDay } from '../app/js/engine/brief.js';
+import { ask } from '../app/js/engine/ask.js';
+import { deriveKey, encryptWith, decryptWith } from '../app/js/names.js';
+
+const dayToIso = (day) => isoOf(WEEK_START_UTC + day * 86400000);
+const trip = () => ({
+  id: 't1', rev: 3, title: 'A test trip', from: '2027-03-10', to: '2027-03-15', people: ['H', 'K', 'A1', 'A2'],
+  stops: [
+    { id: 'a', place: 'First town', from: '2027-03-10', to: '2027-03-12', stay: 'An inn', status: 'paid' },
+    { id: 'b', place: 'Second town', from: '2027-03-12', to: '2027-03-15', stay: '', status: 'open' },
+  ],
+  legs: [
+    { id: 'l1', date: '2027-03-10', time: '21:00', kind: 'flight', what: 'Fly out', status: 'paid' },
+    { id: 'l2', date: '2027-03-12', time: '09:30', kind: 'train', what: 'Train between towns', status: 'booked' },
+    { id: 'l3', date: '2027-03-15', time: '15:45', kind: 'flight', what: 'Fly home', status: 'paid' },
+  ],
+  open: [{ id: 'o1', what: 'Buy gloves', done: false }, { id: 'o2', what: 'Print tickets', done: true }],
+  links: [], memories: [], ratings: { a: { H: 4, K: 5 }, b: { H: 3 } },
+});
+const household = (over = {}) => ({
+  members: sample.createMembers(), cars: sample.createCars(), contracts: sample.createContracts(), commitments: sample.createCommitments(),
+  triage: [], rota: sample.createRota(), dinner: sample.createDinner(), tasks: [], routines: [], routinesDeclined: [], later: [], swaps: {}, log: sample.createLog(),
+  expiries: [], adventures: { sample: false, quests: [], places: [], trips: [trip()] }, checkins: [], watches: [], now: abs(0, hm(12, 40)), ...over,
+});
+
+test('dates: valid days, spans and clock times read as the portal writes them', () => {
+  assert.equal(isIso('2026-12-02'), true);
+  assert.equal(isIso('2026-02-30'), false);
+  assert.equal(isIso('2 Dec'), false);
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(fmtIso('2026-12-02'), 'Wed 2 Dec');
+  assert.equal(fmtSpan('2026-12-02', '2026-12-16'), '2 to 16 Dec 2026');
+  assert.equal(fmtSpan('2026-11-28', '2026-12-03'), '28 Nov to 3 Dec 2026');
+  assert.equal(fmtClock('21:00'), '9pm');
+  assert.equal(fmtClock('00:30'), '12:30am');
+  assert.equal(fmtClock('13:02'), '1:02pm');
+});
+
+test('a trip is planned, then under way, then done', () => {
+  const t = trip();
+  assert.equal(tripStatus(t, '2027-03-09'), 'planned');
+  assert.equal(tripStatus(t, '2027-03-10'), 'underway');
+  assert.equal(tripStatus(t, '2027-03-15'), 'underway');
+  assert.equal(tripStatus(t, '2027-03-16'), 'done');
+  assert.equal(daysUntil(t, '2027-03-08'), 2);
+  assert.equal(tripDays(t).length, 6);
+  assert.equal(nights(t.stops[1]), 3);
+});
+
+test('what is open counts unbooked stays as well as things to do', () => {
+  const open = openItems(trip());
+  assert.equal(open.length, 2);
+  assert.match(open[0].what, /somewhere to stay: Second town/);
+  assert.equal(open[1].what, 'Buy gloves');
+});
+
+test('where we sleep, and the journeys of a day', () => {
+  const t = trip();
+  assert.equal(stopOn(t, '2027-03-11').place, 'First town');
+  assert.equal(stopOn(t, '2027-03-12').place, 'Second town');
+  assert.equal(stopOn(t, '2027-03-15').place, 'Second town');
+  assert.equal(legsOn(t, '2027-03-12')[0].what, 'Train between towns');
+  assert.equal(nextLeg(t, '2027-03-13').what, 'Fly home');
+  assert.equal(nextLeg(t, '2027-03-16'), null);
+});
+
+test('ratings give each stop an average and the trip a favourite', () => {
+  const t = trip();
+  assert.equal(stopAverage(t, 'a'), 4.5);
+  assert.equal(tripFavourite(t).place, 'First town');
+  assert.equal(stopAverage({ ratings: {} }, 'a'), null);
+});
+
+test('a trip file is refused if it carries a booking reference, a PIN or a name', () => {
+  assert.deepEqual(validateTrip(trip()), []);
+  const withRef = trip(); withRef.stops[0].ref = 'ABC123';
+  assert.match(validateTrip(withRef)[0], /booking references/);
+  const withPin = trip(); withPin.legs[0].pin = '0000';
+  assert.equal(validateTrip(withPin).length, 1);
+  const named = trip(); named.people = ['H', 'Somebody'];
+  assert.match(validateTrip(named)[0], /codes/);
+  const backwards = trip(); backwards.to = '2027-03-01';
+  assert.match(validateTrip(backwards)[0], /ends before/);
+  assert.equal(validateTrip(null)[0], 'This is not a trip.');
+  for (const t of sample.createAdventures().trips) assert.deepEqual(validateTrip(t), []);
+});
+
+test('opening a file never replaces silently: new, newer, same and older are told apart', () => {
+  const mine = [trip()];
+  assert.equal(importPlan([], trip()).action, 'add');
+  assert.equal(importPlan(mine, { ...trip(), rev: 4 }).action, 'replace');
+  assert.equal(importPlan(mine, trip()).action, 'same');
+  assert.equal(importPlan(mine, { ...trip(), rev: 1 }).action, 'older');
+  const after = applyImport([...mine, { ...trip(), id: 't0', from: '2026-01-01', to: '2026-01-02' }], { ...trip(), rev: 4, title: 'Renamed' });
+  assert.deepEqual(after.map((t) => t.id), ['t0', 't1']);
+  assert.equal(after[1].title, 'Renamed');
+});
+
+test('the timeline holds finished trips, quest stops and places, newest first', () => {
+  const adv = sample.createAdventures();
+  const before = timeline(adv, '2026-11-23', dayToIso);
+  assert.equal(before.some((e) => e.id === 'trip-sample-hills'), false, 'a trip ahead is not history yet');
+  assert.equal(before.find((e) => e.kind === 'trip').id, 'trip-sample-sea');
+  assert.match(before.find((e) => e.kind === 'trip').line, /Favourite: A fishing village/);
+  const after = timeline(adv, '2026-12-20', dayToIso);
+  assert.equal(after[0].id, 'trip-sample-hills');
+  for (let i = 1; i < after.length; i += 1) assert.ok(after[i - 1].date >= after[i].date);
+  assert.equal(after.filter((e) => e.kind === 'quest').length, 4);
+  assert.equal(currentTrip(adv, '2026-11-23').id, 'trip-sample-hills');
+  assert.equal(currentTrip(adv, '2027-01-01'), null);
+});
+
+test('Home: a trip close by asks for attention, and says when you leave', () => {
+  const far = brief(household({ today: '2027-02-01' }), 'H');
+  assert.equal(far.cards.some((c) => c.kind === 'trip'), false, 'more than a fortnight away is quiet');
+  const near = brief(household({ today: '2027-03-08' }), 'H').cards.find((c) => c.kind === 'trip');
+  assert.match(near.title, /A test trip in 2 days/);
+  assert.match(near.body, /2 still open/);
+  assert.match(near.why, /Wed 10 Mar at 9pm/);
+  assert.equal(near.rank, 66);
+  assert.equal(brief(household({ today: '2027-03-08' }), 'A1').cards.some((c) => c.kind === 'trip'), false, 'planning is not a child\'s job');
+});
+
+test('Home: during a trip, today leads with the stop and the next journey, for children too', () => {
+  const card = brief(household({ today: '2027-03-12' }), 'K').cards.find((c) => c.kind === 'trip');
+  assert.equal(card.title, 'Today: Second town');
+  assert.match(card.body, /9:30am: Train between towns/);
+  assert.match(card.why, /Day 3 of 6/);
+  const lines = childDay(household({ today: '2027-03-11' }), 'A2');
+  assert.match(lines[0].text, /Today you are in First town. Tonight: An inn/);
+  assert.equal(childDay(household({ today: '2027-02-01' }), 'A2').some((l) => /you are in/.test(l.text)), false);
+});
+
+test('the ask box answers when we leave and what is still to book', () => {
+  const s = household({ today: '2027-03-08' });
+  const when = ask('when do we leave?', s, 'H');
+  assert.match(when.text, /You leave on Wed 10 Mar at 9pm, in 2 days/);
+  const open = ask('what is still to book', s, 'H');
+  assert.equal(open.bullets.length, 2);
+  assert.equal(ask('when do we leave', household({ adventures: { quests: [], places: [], trips: [] } }), 'H').text.startsWith('There is no trip ahead'), true);
+  assert.equal(ask('who collects today', s, 'H').kind, 'answer', 'older questions still work');
+});
+
+test('a family file made on one device opens on another that holds the same key, and not otherwise', async () => {
+  const salt = new Uint8Array(16).fill(7);
+  const a = await deriveKey('not-the-real-code', salt, 1000);
+  const b = await deriveKey('not-the-real-code', salt, 1000);
+  const stranger = await deriveKey('another-code', salt, 1000);
+  const box = await encryptWith(a, trip());
+  assert.equal(JSON.stringify(box).includes('First town'), false, 'nothing readable in the file');
+  assert.deepEqual(await decryptWith(b, box), trip());
+  await assert.rejects(() => decryptWith(stranger, box));
+});

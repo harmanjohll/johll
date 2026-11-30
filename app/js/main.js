@@ -47,6 +47,7 @@ const HONEST = 'A prototype. It only works while it is open; reminders that arri
 
 const app = document.getElementById('app');
 let current = null;
+let lastHash = null;
 let overlay = null;
 
 const routeId = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || 'home');
@@ -85,6 +86,8 @@ function paint() {
   const fk = active && active.dataset && active.dataset.act ? `${active.dataset.act}|${active.dataset.id || ''}|${active.dataset.v || ''}` : null;
   if (current && current !== route.view && current.unmount) current.unmount();
   const changed = current !== route.view;
+  const moved = changed || location.hash !== lastHash;
+  lastHash = location.hash;
   current = route.view;
   view.innerHTML = `<div class="page ${route.id === 'home' ? 'page-home' : ''}">${route.view.render(state)}</div>`;
   if (route.view.mount) route.view.mount(view, changed);
@@ -99,7 +102,7 @@ function paint() {
   lockBtn.innerHTML = icon(names.isUnlocked() ? 'lock-open' : 'lock');
   lockBtn.setAttribute('aria-label', names.isUnlocked() ? 'Names are unlocked on this device' : 'Sign in to show names');
   lockBtn.title = lockBtn.getAttribute('aria-label');
-  if (changed) { window.scrollTo(0, 0); }
+  if (moved) { window.scrollTo(0, 0); }
   else if (fk && document.activeElement === document.body) {
     const [act, fid, fv] = fk.split('|');
     const again = [...view.querySelectorAll(`[data-act="${act}"]`)].find((el) => (el.dataset.id || '') === fid && (el.dataset.v || '') === fv);

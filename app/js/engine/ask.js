@@ -10,6 +10,8 @@ import { checkScam } from './scam.js';
 import { activeBy } from './checkin.js';
 import { nextStop } from './adventures.js';
 import { bestWindow } from './freetime.js';
+import { currentTrip, tripStatus, daysUntil, openItems, stopOn, fmtIso, fmtClock, fmtSpan, isoOf } from './trips.js';
+import { WEEK_START_UTC } from './time.js';
 
 const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const inSentence = (title) => title.replace(/^(\{\w+\}), (.+)$/, "$1's $2");
@@ -20,6 +22,7 @@ export const CAN_DO = [
   'Record: type what is happening, such as "Netball Fri 3pm"',
   'Act: add to the grocery list, say we are out of something, move an appointment, ask the cook for a dish',
   'Watch: "remind me at 1:15 if nobody has confirmed", "is this a scam: ...", "add my week to my calendar"',
+  'Trips: "when do we leave", "what is still to book"',
 ];
 
 function findPeople(text, people) {
@@ -115,6 +118,28 @@ export function ask(input, s, v, people = s.members) {
     const routes = { safety: 'safety', 'scam check': 'safety', connections: 'connections', adventures: 'adventures', quests: 'adventures', week: 'week', dinner: 'dinner', pantry: 'dinner', groceries: 'dinner', 'grocery list': 'dinner', 'my day': 'today', today: 'today', triage: 'triage', inbox: 'triage', board: 'board', rota: 'rota', swaps: 'rota', ripple: 'ripple', seasons: 'seasons', classes: 'seasons', mirror: 'mirror', history: 'history', names: 'names', simulator: 'simulator', notifications: 'notifications', 'what you know': 'know', 'what i know': 'know' };
     const key = Object.keys(routes).find((k) => m[1].includes(k));
     if (key) return { kind: 'action', do: { type: 'go', route: routes[key] }, text: 'Opening it.' };
+  }
+
+  // Trips: when we leave, what is still to book, where we are.
+  if (/\b(trip|holiday|leave|fly|flight|travel)\b/.test(t) || /still to (book|do)/.test(t)) {
+    const tripNow = s.today || isoOf(WEEK_START_UTC + today * 86400000);
+    const trip = currentTrip(s.adventures || {}, tripNow);
+    const asksTrip = /\b(when|what time)\b.*\b(leave|fly|go|trip|holiday|flight)\b|\b(next|our|the) (trip|holiday)\b|still to (book|do)|\bwhere are we\b.*\b(trip|holiday)\b/.test(t);
+    if (asksTrip && !trip) return answer('There is no trip ahead on this device. Add one, or open a trip file, under Adventures.');
+    if (asksTrip) {
+      const open = openItems(trip);
+      const go = { label: 'Open the trip', route: `adventures?trip=${encodeURIComponent(trip.id)}` };
+      if (/still to (book|do)|\bopen\b|\bleft to\b/.test(t)) {
+        return open.length ? { kind: 'answer', text: `${open.length} still open for ${trip.title}:`, bullets: open.slice(0, 6).map((o) => o.what), link: go } : { kind: 'answer', text: `Nothing is open for ${trip.title}. Everything is sorted.`, link: go };
+      }
+      if (tripStatus(trip, tripNow) === 'underway') {
+        const stop = stopOn(trip, tripNow);
+        return { kind: 'answer', text: `You are on ${trip.title}. Today: ${stop ? stop.place : 'on the way'}${stop?.stay ? `, staying at ${stop.stay}` : ''}.`, link: go };
+      }
+      const first = (trip.legs || []).slice().sort((a, b) => `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`))[0];
+      const n = daysUntil(trip, tripNow);
+      return { kind: 'answer', text: `${trip.title}, ${fmtSpan(trip.from, trip.to)}. ${first ? `You leave on ${fmtIso(first.date)}${first.time ? ` at ${fmtClock(first.time)}` : ''}` : `It starts on ${fmtIso(trip.from)}`}, ${n === 0 ? 'which is today' : n === 1 ? 'which is tomorrow' : `in ${n} days`}.${open.length ? ` ${open.length} still open.` : ''}`, link: go };
+    }
   }
 
   // Safety, watches, calendar and adventures.
