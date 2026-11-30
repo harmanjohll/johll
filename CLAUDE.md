@@ -4,7 +4,7 @@
 
 Repo: `harmanjohll/johll` (public; its GitHub Actions logs are public too)
 Owner: Harman Johll
-Status: Phase 1 begun on 30 November 2026 (server core written; not yet deployed or used by the app). A clickable prototype exists with an invented week; the family's names are in it only in encrypted form. No server, no AI key and no real family schedule yet.
+Status: Phase 1, version 1 built on 30 November 2026: the family's own portal with five shared sections (decision 5.6), deployed to Cloudflare on merge to `main`. Alerts to closed phones are not built. The public demo on GitHub Pages remains, with an invented week and the family's names only in encrypted form. No AI key.
 
 ## 1. Read this file fully before every session
 
