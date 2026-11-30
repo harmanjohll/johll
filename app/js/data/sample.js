@@ -315,8 +315,37 @@ export function createAdventures() {
         ],
       },
     ],
+    trips: [
+      {
+        id: 'trip-sample-hills', rev: 1, sample: true, title: 'Four days in the hills (sample)', from: '2026-12-05', to: '2026-12-09', people: all,
+        stops: [
+          { id: 'st1', place: 'A hill town (sample)', country: 'Somewhere cool', from: '2026-12-05', to: '2026-12-07', stay: 'A guesthouse (sample)', status: 'booked' },
+          { id: 'st2', place: 'A lakeside village (sample)', country: 'Somewhere cool', from: '2026-12-07', to: '2026-12-09', stay: '', status: 'open' },
+        ],
+        legs: [
+          { id: 'lg1', date: '2026-12-05', time: '08:30', kind: 'car', what: 'Drive up, about three hours', status: 'booked' },
+          { id: 'lg2', date: '2026-12-07', time: '10:15', kind: 'train', what: 'The slow train to the lake', status: 'booked' },
+          { id: 'lg3', date: '2026-12-09', time: '14:00', kind: 'car', what: 'Drive home', status: 'booked' },
+        ],
+        open: [
+          { id: 'op1', what: 'Pack jackets for everyone', why: 'It is cold after dark', done: false },
+          { id: 'op2', what: 'Ask the neighbour to water the plants', why: '', done: true },
+        ],
+        links: [], memories: [], ratings: {},
+      },
+      {
+        id: 'trip-sample-sea', rev: 1, sample: true, title: 'A long weekend by the sea (sample)', from: '2026-06-12', to: '2026-06-15', people: all,
+        stops: [{ id: 'st1', place: 'A fishing village (sample)', country: 'Not far away', from: '2026-06-12', to: '2026-06-15', stay: 'A beach hut (sample)', status: 'booked' }],
+        legs: [{ id: 'lg1', date: '2026-06-12', time: '09:00', kind: 'ferry', what: 'The morning ferry', status: 'booked' }],
+        open: [], links: [],
+        memories: [
+          { id: 'm1', date: '2026-06-13', by: 'A1', text: 'First trip with the snorkels. Saw a turtle.' },
+          { id: 'm2', date: '2026-06-14', by: 'K', text: 'Grilled fish on the beach; {A2} ate three.' },
+        ],
+        ratings: { st1: { H: 4, K: 5, A1: 5, A2: 5 } },
+      },
+    ],
     places: [
-      { id: 'pl1', year: 2025, where: 'A long weekend by the sea (sample)', line: 'First trip with the snorkels' },
       { id: 'pl2', year: 2025, where: 'A city break (sample)', line: 'Three museums and one very long walk' },
       { id: 'pl3', year: 2024, where: 'A holiday in the hills (sample)', line: 'Cold enough for jackets' },
     ],

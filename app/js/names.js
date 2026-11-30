@@ -144,6 +144,18 @@ export function clearDevice(name) {
   try { localStorage.removeItem(deviceKey(name)); } catch (e) { /* Nothing to remove. */ }
 }
 
+// A family file: something one family device hands to another, such as a trip. Every
+// unlocked family device holds the same key, so no code is typed when it is opened.
+export async function sealFamily(kind, value) {
+  if (!key) return null;
+  return { johll: kind, v: 1, cipher: 'AES-256-GCM', ...(await encryptWith(key, value)) };
+}
+export async function openFamily(kind, box) {
+  if (!key) throw new Error('locked');
+  if (!box || box.johll !== kind || !box.iv || !box.data) throw new Error('not-a-family-file');
+  return decryptWith(key, box);
+}
+
 export const currentNames = () => names;
 
 // For tests and for callers that hold names another way.

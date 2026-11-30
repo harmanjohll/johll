@@ -7,6 +7,7 @@ import { dayOf, fmtTime, fmtDayDate, DAYS } from '../engine/time.js';
 import { progress, average, favourite, nextStop } from '../engine/adventures.js';
 import { bestWindow } from '../engine/freetime.js';
 import { isUnlocked } from '../names.js';
+import { tripParam, tripPage, tripsSection, timelineSection, tripActions, tripInputs, tripUnmount } from './trip.js';
 
 let rating = null; // The stop being marked as visited: { quest, stop }
 
@@ -68,13 +69,14 @@ function questCard(q) {
 
 export default {
   render() {
+    const open = tripParam();
+    if (open) return tripPage(open);
     const adv = state.adventures;
     const v = state.viewer;
     const day = dayOf(state.now);
     const next = nextStop(adv);
     const planned = next && state.commitments.some((c) => c.questStop === next.stop.id && c.status !== 'cancelled');
     const window = next && !planned ? bestWindow(state.commitments, state.members.map((m) => m.id), [5, 6].filter((d) => d >= day)) : null;
-    const years = [...new Set(adv.places.map((p) => p.year))].sort((a, b) => b - a);
     let notice;
     if (adv.sample) notice = `<div class="banner">${icon('info')}<div><b>These are samples.</b> Every stall, date and rating here is invented, to show how it works. Clear them to start your own; anything added while the samples are showing is not kept.<div style="margin-top:8px"><button class="btn small" data-act="clearSamples">Clear the samples and start ours</button></div></div></div>`;
     else if (isUnlocked()) notice = `<div class="banner">${icon('lock')}<div><b>Yours, and on this device only.</b> What you add is encrypted and kept in this browser. It is not on the published site, and the other phones cannot see it until the server exists.</div></div>`;
@@ -82,9 +84,10 @@ export default {
     return `
       <header class="head">
         <h1 class="h1">Adventures</h1>
-        <p class="lede">Things to work through together, and where you have been. The portal watches for a time when everyone is free and offers the next stop.</p>
+        <p class="lede">Trips, things to work through together, and one timeline of where you have been. The portal watches for a time when everyone is free and offers the next stop.</p>
       </header>
       ${notice}
+      ${tripsSection()}
       ${next && window ? `<div class="banner">${icon('compass')}<div><b>${DAYS[window.day]} from ${fmtTime(window.from)} is free for everyone.</b> Next on "${esc(next.quest.title)}": ${esc(next.stop.place)}, ${esc(next.stop.area)}.
         ${member(v).adult ? `<div style="margin-top:8px"><button class="btn small primary" data-act="plan" data-id="${next.quest.id}|${next.stop.id}" data-v="${window.day}|${window.from}">Plan it</button></div>` : ''}</div></div>` : ''}
       <div class="cols even">${adv.quests.map(questCard).join('')}</div>
@@ -92,16 +95,14 @@ export default {
         <h2 class="h2">Start a new quest</h2>
         <form class="cluster"><label class="sr" for="quest-title">Name of the quest</label><input class="input" id="quest-title" style="flex:1;min-width:200px" type="text" maxlength="60" placeholder="For example: every hawker centre in the east"><button class="btn" type="button" data-act="addQuest">${icon('plus')}Start it</button></form>
       </section>
-      <section class="card flush" aria-label="Places we have been">
-        <div class="item"><h2 class="h2">${icon('airplane-tilt')} Places we have been</h2></div>
-        ${years.map((y) => `<div class="item stack tight"><h3 class="h3 mono">${y}</h3>${adv.places.filter((p) => p.year === y).map((p) => `<div class="between"><span><b>${esc(p.where)}</b>${p.line ? ` <span class="meta">${esc(p.line)}</span>` : ''}</span>${p.own ? `<button class="btn small quiet" data-act="dropPlace" data-id="${p.id}" aria-label="Remove ${esc(p.where)}">${icon('x')}</button>` : ''}</div>`).join('')}</div>`).join('') || `<div class="item"><p class="meta">Nowhere yet. Add the first below.</p></div>`}
-        <div class="item"><form class="cluster"><label class="sr" for="place-year">Year</label><input class="input" id="place-year" style="width:92px" type="number" min="1990" max="2100" value="2026"><label class="sr" for="place-where">Where</label><input class="input" id="place-where" style="flex:1;min-width:120px" type="text" maxlength="60" placeholder="Where"><label class="sr" for="place-line">One line</label><input class="input" id="place-line" style="flex:2;min-width:140px" type="text" maxlength="100" placeholder="One line to remember it by"><button class="btn" type="button" data-act="addPlace">${icon('plus')}Add</button></form></div>
-      </section>`;
+      ${timelineSection()}`;
   },
-  unmount() { rating = null; },
+  unmount() { rating = null; tripUnmount(); },
+  inputs: tripInputs,
   actions: {
+    ...tripActions,
     clearSamples: () => {
-      commit('Cleared the sample adventures', () => { state.adventures = { sample: false, quests: state.adventures.quests.map((q) => ({ id: q.id, icon: q.icon, title: q.title, blurb: q.blurb, stops: [] })), places: [] }; });
+      commit('Cleared the sample adventures', () => { state.adventures = { sample: false, quests: state.adventures.quests.map((q) => ({ id: q.id, icon: q.icon, title: q.title, blurb: q.blurb, stops: [] })), places: [], trips: [] }; });
       save();
       toast(isUnlocked() ? 'Cleared. What you add now is kept on this device.' : 'Cleared. Sign in to keep what you add.');
     },

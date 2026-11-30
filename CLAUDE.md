@@ -78,6 +78,16 @@ After a scan of the best assistants, safety apps and integrations (see `docs/res
 * **Adventures.** Quests the family works through together (a food trail, walks) and places it has been, with ratings from each person. The portal offers the next stop when everyone is free. The published site carries only invented, labelled samples; what the family adds is real family data and is kept on the device only, encrypted, until the server exists.
 * **Not to be built:** live location tracking, reading anyone's messages, storing passwords or bank logins, and any AI that sends, pays, books or unlocks without a tap.
 
+### 5.4 Decisions taken on 30 November 2026
+
+* **A trip is a third kind of adventure**, beside quests and places. One object with a life: planned, under way, done. When it ends it becomes an entry on the one family timeline, and its scrapbook is the same object with more pages. Holidays are added one after another in the same way.
+* **Doors for adding a trip.** Type it in; or open a sealed family file, for a trip planned elsewhere (a chat, a planner). A file is encrypted with the family key that every signed in family device already holds, so no code is typed. Opening a file always shows a preview and asks; the newer revision is named, and nothing is replaced silently. Any trip can be saved as a sealed file to pass on. Reading forwarded booking emails waits for the server.
+* **What a trip never holds:** booking references, PINs, card or document numbers. The check is code (`validateTrip` in `app/js/engine/trips.js`) and runs on every file, whoever made it.
+* **Real trips never enter the repo, sealed or not.** Trip files are built outside it. The published site carries invented sample trips only.
+* **The portal does not rebuild a planner that already works.** A trip holds the spine (stops, journeys, where we sleep, what is still open) and links out for depth.
+* **Trips follow the real date** once the family's own data is showing; the rest of the prototype stays on the sample week until the server exists. Home says so by its "Sample data" mark.
+* **Scrapbooks, with data in Google Drive, are the next round.** Each trip gets a folder in a shared family Drive folder (`trip.json` and photos), read and written after a person signs in with Google. Drive sits behind a real sign in, so real trip data may live there; it also gives every phone the same copy, which ends the need for sealed files. Until then a trip holds lines of text, ratings and a link to its photo folder. Whether a static site can do this with no server of ours is to be verified at source first (`docs/research.md`, section 12).
+
 ## 6. Principles
 
 * **Code decides, the model words.** Clash detection, routing and scheduling are deterministic code. The language model reads messages and phrases proposals; it never decides a clash and never acts alone.
@@ -249,5 +259,5 @@ A clickable prototype is part of Phase 0, so the contract can be judged by using
 * The completed household sheet.
 * Access to the blocked documentation sites from the build environment, so the unverified facts in `docs/research.md` can be checked at source.
 
-*Last updated: 25 November 2026*
+*Last updated: 30 November 2026*
 *Author: Harman Johll, with Claude (Anthropic)*

@@ -133,3 +133,12 @@ How assistants lose trust: wrong facts entered silently, interrupting at the wro
 13. Everything in sections 9 to 11: gathered from search summaries, much of it from vendors or secondary coverage. In particular: how passkeys behave for a supervised child account; the calendar feed refresh times; and the statement on the Safety screen that the Online Safety Commission helps victims of online harm.
 14. The scam check's rules are my own patterns for common scam shapes, not a tested classifier. It will miss new shapes.
 15. The statistics and product behaviours in section 7, most of which come from vendor pages read as search summaries.
+
+## 12. Trips, scrapbooks and Google Drive (30 November 2026)
+
+Not yet researched at source; recorded so the next round starts from the right questions.
+
+* **The plan.** A family Drive folder holds one folder per trip: `trip.json` and the photos. The portal signs a person in with Google and reads and writes only what it created or was pointed at.
+* **Believed, unverified.** Google's browser sign in library can give a static page a short lived access token with no server and no client secret; the narrow Drive scope limits the app to files it created or the person picked. A free Google Cloud project and a sign in client tied to the site's address are needed.
+* **To check before building.** Whether that narrow scope lets a second family member's device see files the first one created inside a shared folder, or whether each person must pick the folder once. How long a token lasts and what renewing it looks like on a phone. Whether the app must go through Google's verification for the scopes used, and what the unverified limit on users is. How photo thumbnails are best fetched for a page of many pictures.
+* **Fallback if the narrow scope is not enough.** Keep `trip.json` in sealed files as now and use Drive for photos by link only.

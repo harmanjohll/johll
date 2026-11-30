@@ -1,7 +1,8 @@
 // In memory state for the prototype. Nothing is saved beyond this tab.
 
 import * as sample from './data/sample.js';
-import { abs, hm, fmtAbs } from './engine/time.js';
+import { abs, hm, fmtAbs, dayOf, WEEK_START_UTC } from './engine/time.js';
+import { isoOf } from './engine/trips.js';
 import { nameFor, saveDevice, loadDevice, isUnlocked } from './names.js';
 
 const listeners = new Set();
@@ -50,6 +51,15 @@ export const state = {
   seasons: {},
 };
 
+// Today's date, for trips. The samples live on the sample week's clock. The family's own
+// trips are real, so once the samples are cleared they follow the real date in Singapore.
+export const dayToIso = (day) => isoOf(WEEK_START_UTC + day * 86400000);
+export function todayIso() {
+  if (state.adventures.sample || !isUnlocked()) return dayToIso(dayOf(state.now));
+  return isoOf(Date.now() + 8 * 3600000);
+}
+Object.defineProperty(state, 'today', { get: todayIso, enumerable: false });
+
 export const member = (id) => state.members.find((m) => m.id === id);
 // The name of a person as the current viewer knows them.
 export const nameOf = (id) => nameFor(id, { viewer: state.viewer });
@@ -91,4 +101,5 @@ export async function saveAdventures() {
 export async function syncDeviceData() {
   const own = isUnlocked() ? await loadDevice('adventures') : null;
   state.adventures = own || sample.createAdventures();
+  if (!state.adventures.trips) state.adventures.trips = [];
 }

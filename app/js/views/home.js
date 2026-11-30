@@ -18,7 +18,7 @@ import { checkDish } from '../engine/pantry.js';
 import rota from './rota.js';
 import dinner from './dinner.js';
 
-const KIND_ICON = { confirm: 'hand-waving', request: 'arrows-left-right', clash: 'warning', need: 'backpack', handoff: 'list-checks', dinner: 'fork-knife', task: 'check', load: 'steering-wheel', triage: 'tray', routine: 'repeat', checkin: 'timer', watch: 'bell', expiry: 'hourglass', adventure: 'compass' };
+const KIND_ICON = { confirm: 'hand-waving', request: 'arrows-left-right', clash: 'warning', need: 'backpack', handoff: 'list-checks', dinner: 'fork-knife', task: 'check', load: 'steering-wheel', triage: 'tray', routine: 'repeat', checkin: 'timer', watch: 'bell', expiry: 'hourglass', adventure: 'compass', trip: 'suitcase-rolling' };
 const SHOWN = 4;
 const Speech = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 let listening = null;
@@ -41,7 +41,7 @@ function run(text) {
   const v = state.viewer;
   const r = ask(text, state, v, people());
   say('me', { text });
-  const reply = { text: r.text, bullets: r.bullets, note: r.note };
+  const reply = { text: r.text, bullets: r.bullets, note: r.note, link: r.link };
   let after = null;
   let navigate = null;
   let changed = null;
@@ -116,7 +116,7 @@ function threadHtml() {
         ${t.proposal.status === 'open' ? `<div class="cluster"><button class="btn primary small" data-act="propYes" data-id="${i}">Add to the week</button><button class="btn small" data-act="propNo" data-id="${i}">Cancel</button></div>` : `<p class="meta">${t.proposal.status === 'added' ? `${icon('check')} Added.` : 'Cancelled. Nothing was added.'}</p>`}`;
     }
     if (t.unknown) extra += t.sent ? `<p class="meta">${icon('check')} Left in triage for a person.</p>` : `<div><button class="btn small" data-act="toTriage" data-id="${i}">${icon('tray')}Leave it in triage for a person</button></div>`;
-    return `<div class="bubble it">${t.text ? `<p>${esc(t.text)}</p>` : ''}${t.bullets ? `<ul>${t.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}${t.note ? `<p class="why">${esc(t.note)}</p>` : ''}${extra}</div>`;
+    return `<div class="bubble it">${t.text ? `<p>${esc(t.text)}</p>` : ''}${t.bullets ? `<ul>${t.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}${t.note ? `<p class="why">${esc(t.note)}</p>` : ''}${t.link ? `<p><a href="#/${t.link.route}">${esc(t.link.label)}</a></p>` : ''}${extra}</div>`;
   }).join('');
 }
 

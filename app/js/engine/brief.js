@@ -9,6 +9,8 @@ import { openOffers, describeRoutine } from './routines.js';
 import { overdueFor, activeBy, isOverdue, dueWatches } from './checkin.js';
 import { bestWindow } from './freetime.js';
 import { nextStop } from './adventures.js';
+import { currentTrip, tripStatus, daysUntil, openItems, stopOn, legsOn, nextLeg, fmtIso, fmtClock, diffDays, isoOf } from './trips.js';
+import { WEEK_START_UTC } from './time.js';
 
 const inSentence = (title) => title.replace(/^(\{\w+\}), (.+)$/, "$1's $2");
 const strip = (title, v) => (title.startsWith(`{${v}}, `) ? title.slice(v.length + 4).replace(/^./, (ch) => ch.toUpperCase()) : inSentence(title));
@@ -141,6 +143,24 @@ export function brief(s, v) {
     add({ id: `exp-${x.id}`, kind: 'expiry', rank: overdue ? 44 : 38, title, why: x.note, actions: [{ label: 'Done', act: 'expiryDone', id: x.id, primary: true }, { label: 'Later', act: 'later', id: `exp-${x.id}` }] });
   }
 
+  // 13b. A trip: close enough to need attention, or under way.
+  const tripNow = tripToday(s);
+  const trip = currentTrip(s.adventures || {}, tripNow);
+  if (trip && (trip.people || []).includes(v)) {
+    const goTrip = { label: 'Open the trip', act: 'go', id: `adventures?trip=${encodeURIComponent(trip.id)}`, primary: true };
+    if (tripStatus(trip, tripNow) === 'underway') {
+      const stop = stopOn(trip, tripNow);
+      const legs = legsOn(trip, tripNow);
+      const next = legs[0] || nextLeg(trip, tripNow);
+      add({ id: `trip-${trip.id}-${tripNow}`, kind: 'trip', rank: 68, title: stop ? `Today: ${stop.place}` : `Today: on the way`, body: next ? `${legs[0] ? 'Today' : `Next, ${fmtIso(next.date)}`}${next.time ? ` at ${fmtClock(next.time)}` : ''}: ${next.what}` : (stop?.stay ? `Tonight: ${stop.stay}` : ''), why: `Day ${diffDays(trip.from, tripNow) + 1} of ${diffDays(trip.from, trip.to) + 1} of ${trip.title}`, actions: [goTrip] });
+    } else if (me.adult && daysUntil(trip, tripNow) <= 14) {
+      const n = daysUntil(trip, tripNow);
+      const open = openItems(trip);
+      const first = (trip.legs || []).slice().sort((a, b) => `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`))[0];
+      add({ id: `trip-${trip.id}`, kind: 'trip', rank: n <= 3 && open.length ? 66 : 46, title: `${trip.title} ${n === 0 ? 'starts today' : n === 1 ? 'starts tomorrow' : `in ${n} days`}`, body: open.length ? `${open.length} still open. First: ${open[0].what}` : 'Everything is sorted', why: first ? `You leave on ${fmtIso(first.date)}${first.time ? ` at ${fmtClock(first.time)}` : ''}` : `It starts on ${fmtIso(trip.from)}`, actions: [goTrip, { label: 'Later', act: 'later', id: `trip-${trip.id}` }] });
+    }
+  }
+
   // 14. An outing, offered when everyone has the same time free. Always the lowest priority.
   if (me.adult) {
     const next = nextStop(s.adventures);
@@ -178,11 +198,22 @@ function nextNote(c, v, s) {
   return c.place;
 }
 
+// The date trips are measured against: the real one when the family's own data is
+// showing (the store supplies it), otherwise the sample week's.
+export const tripToday = (s) => s.today || isoOf(WEEK_START_UTC + dayOf(s.now) * 86400000);
+
 // A child's day in a few plain lines. Nothing to manage.
 export function childDay(s, v) {
   const day = dayOf(s.now);
   const nowMin = minuteOf(s.now);
   const lines = [];
+  const tripNow = tripToday(s);
+  const trip = currentTrip(s.adventures || {}, tripNow);
+  if (trip && tripStatus(trip, tripNow) === 'underway' && (trip.people || []).includes(v)) {
+    const stop = stopOn(trip, tripNow);
+    if (stop) lines.push({ time: 0, until: 1440, icon: 'suitcase-rolling', text: `Today you are in ${stop.place}${stop.stay ? `. Tonight: ${stop.stay}` : ''}`, done: false });
+    for (const l of legsOn(trip, tripNow)) lines.push({ time: 0, until: 1440, icon: 'suitcase-rolling', text: `${l.time ? `${fmtClock(l.time)}: ` : ''}${l.what}`, done: false });
+  }
   for (const c of s.commitments.filter((x) => x.day === day && x.status !== 'cancelled' && x.people.includes(v)).sort((a, b) => a.start - b.start)) {
     if (c.type === 'school') { lines.push({ time: c.start, until: c.end, icon: 'books', text: `School until ${fmtTime(c.end)}`, done: c.end < nowMin }); continue; }
     let text;
