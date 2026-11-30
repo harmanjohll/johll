@@ -1,0 +1,20 @@
+name = "portal"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# The app's own files, copied here by the deploy job. The Worker runs first so that
+# /api never falls through to a file.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "johll"
+database_id = "SET_BY_DEPLOY"
+
+# Switched on with notifications:
+# [triggers]
+# crons = ["* * * * *"]

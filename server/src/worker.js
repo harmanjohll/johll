@@ -1,0 +1,92 @@
+// The family portal's server: one Worker. It answers /api, and hands everything else
+// to the app's own files. Every answer about family data needs a signed in device.
+
+import { Refused } from './util.js';
+import * as auth from './auth.js';
+import * as notices from './notices.js';
+import { runDue } from './reminders.js';
+
+const COOKIE = 'jp';
+const YEAR = 31536000;
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+const cookieOf = (request) => (request.headers.get('cookie') || '').split(/;\s*/).map((p) => p.split('=')).find(([k]) => k === COOKIE)?.[1] || null;
+const setCookie = (value, age) => `${COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
+
+// Compare without leaking, through timing, how much of the key was right.
+function sameKey(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || !a.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function handle(request, env, now = Date.now()) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  const method = request.method;
+  const db = env.DB;
+  // A request that changes something must come from the portal's own pages.
+  if (method !== 'GET' && request.headers.get('origin') && request.headers.get('origin') !== url.origin) throw new Refused(403, 'Not from the portal.');
+  const body = method === 'POST' ? await request.json().catch(() => ({})) : {};
+
+  if (path === '/api/health') return json({ ok: true });
+  if (path === '/api/setup' && method === 'POST') {
+    if (!sameKey(body.key, env.SETUP_KEY)) throw new Refused(403, 'The setup key is not right.');
+    const invite = await auth.setup(db, now, body.members);
+    return json({ invite: `${url.origin}/#/join?t=${invite.token}`, member: invite.member, expires: invite.expires });
+  }
+  if (path === '/api/join' && method === 'POST') {
+    const joined = await auth.join(db, now, body.token, body.label);
+    return json({ member: joined.member }, 200, { 'set-cookie': setCookie(joined.session, YEAR) });
+  }
+
+  const me = await auth.whoIs(db, now, cookieOf(request));
+  if (!me) throw new Refused(401, 'Sign in with your invite link.');
+
+  if (path === '/api/me' && method === 'GET') {
+    const members = (await db.prepare('SELECT id, role, formal, family, has_device AS hasDevice FROM members ORDER BY rowid').all()).results;
+    return json({ me: { id: me.id, role: me.role, device: me.device }, members });
+  }
+  if (path === '/api/signout' && method === 'POST') { await auth.revoke(db, now, me, me.device); return json({ ok: true }, 200, { 'set-cookie': setCookie('', 0) }); }
+  if (path === '/api/devices' && method === 'GET') return json({ devices: await auth.listDevices(db, me) });
+  let m = path.match(/^\/api\/devices\/([0-9a-f]+)\/revoke$/);
+  if (m && method === 'POST') { await auth.revoke(db, now, me, m[1]); return json({ ok: true }); }
+  if (path === '/api/invites' && method === 'POST') {
+    if (me.role !== 'adult') throw new Refused(403, 'Only a parent can invite a device.');
+    const invite = await auth.createInvite(db, now, me.id, body.member);
+    return json({ invite: `${url.origin}/#/join?t=${invite.token}`, member: invite.member, expires: invite.expires });
+  }
+  if (path === '/api/push' && method === 'POST') {
+    await db.prepare('UPDATE devices SET push = ? WHERE id = ?').bind(body.subscription ? JSON.stringify(body.subscription) : null, me.device).run();
+    return json({ ok: true });
+  }
+
+  if (path === '/api/notices' && method === 'GET') return json({ notices: await notices.listNotices(db, now, me) });
+  if (path === '/api/notices' && method === 'POST') return json({ notice: await notices.createNotice(db, now, me, body) }, 201);
+  m = path.match(/^\/api\/notices\/([0-9a-f]+)(?:\/(ack|cancel|needs)(?:\/([0-9a-f]+))?)?$/);
+  if (m) {
+    const [, id, verb, needId] = m;
+    if (!verb && method === 'GET') return json({ notice: await notices.getNotice(db, me, id) });
+    if (verb === 'ack' && method === 'POST') return json({ notice: await notices.ack(db, now, me, id) });
+    if (verb === 'cancel' && method === 'POST') { await notices.cancel(db, now, me, id); return json({ ok: true }); }
+    if (verb === 'needs' && needId && method === 'POST') return json({ notice: await notices.tick(db, now, me, id, needId, Boolean(body.done)) });
+  }
+  throw new Refused(404, 'Nothing here.');
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    try { return await handle(request, env); } catch (e) {
+      if (e instanceof Refused) return json({ error: e.message }, e.status);
+      console.error(e);
+      return json({ error: 'Something went wrong on the server.' }, 500);
+    }
+  },
+  // Every minute, once notifications are switched on (see wrangler.toml).
+  async scheduled(event, env, ctx) {
+    const { sendPush } = await import('./push.js');
+    ctx.waitUntil(runDue(env.DB, Date.now(), (r, msg) => sendPush(env, r.member_id, msg)));
+  },
+};

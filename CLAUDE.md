@@ -4,7 +4,7 @@
 
 Repo: `harmanjohll/johll` (private)
 Owner: Harman Johll
-Status: Phase 0 (contract awaiting approval). A clickable prototype exists with an invented week; the family's names are in it only in encrypted form. No server, no AI key and no real family schedule yet.
+Status: Phase 1 begun on 30 November 2026 (server core written; not yet deployed or used by the app). A clickable prototype exists with an invented week; the family's names are in it only in encrypted form. No server, no AI key and no real family schedule yet.
 
 ## 1. Read this file fully before every session
 
@@ -87,6 +87,16 @@ After a scan of the best assistants, safety apps and integrations (see `docs/res
 * **The portal does not rebuild a planner that already works.** A trip holds the spine (stops, journeys, where we sleep, what is still open) and links out for depth.
 * **Trips follow the real date** once the family's own data is showing; the rest of the prototype stays on the sample week until the server exists. Home says so by its "Sample data" mark.
 * **Scrapbooks, with data in Google Drive, are the next round.** Each trip gets a folder in a shared family Drive folder (`trip.json` and photos), read and written after a person signs in with Google. Drive sits behind a real sign in, so real trip data may live there; it also gives every phone the same copy, which ends the need for sealed files. Until then a trip holds lines of text, ratings and a link to its photo folder. Whether a static site can do this with no server of ours is to be verified at source first (`docs/research.md`, section 12).
+
+### 5.5 Decisions taken on 30 November 2026, later the same day
+
+* **Phase 1 has begun, with Harman's sign off.** The trigger was a plain need: a notice for the whole family (what, when, where, what to bring, things to note) must reach every phone. Nothing in the browser alone can do that.
+* **The server lives in `server/`**: one Worker (`server/src/worker.js`) and a D1 database (`server/schema.sql`). It answers `/api` and serves the app's own files from the same address. Its logic is plain modules with tests that run against a local database stand in (`tests/server.test.js`).
+* **Sign in is by personal invite link**, as section 9 says: a link works once and binds one device; tokens are stored only as hashes; only a parent invites; a parent can remove any device. A setup key, held as a secret, names the household once and is useless after the first device has joined.
+* **A notice is a commitment** with people, one named owner, needs (the bring list) and acknowledgements. Posting it counts as having seen it. The reminder plan is code: at once, 7pm the evening before, one hour before, and a chase to the owner three hours before only if someone has not answered.
+* **Deploys run from GitHub** (`.github/workflows/deploy.yml`) using repository secrets, so no Cloudflare token passes through a chat. The job does nothing until the secrets exist.
+* **Two sites from now on.** GitHub Pages stays the public demo with invented data. The Worker's address is the real portal, and real family data lives only there, behind sign in.
+* **Not yet built:** notifications when the app is closed (web push and the minute job), and the app's own screens for sign in and notices. Until those land, the server is reachable but the app does not use it.
 
 ## 6. Principles
 
