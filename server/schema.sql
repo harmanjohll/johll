@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS commitments (
   owner_id TEXT NOT NULL REFERENCES members(id),
   created_by TEXT NOT NULL REFERENCES members(id),
   created_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled'))
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+  kind TEXT NOT NULL DEFAULT 'notice' CHECK (kind IN ('notice', 'event'))  -- a notice asks for "Got it"; an event is a calendar entry
 );
 CREATE TABLE IF NOT EXISTS commitment_people (
   commitment_id TEXT NOT NULL REFERENCES commitments(id),
@@ -72,4 +73,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
   who TEXT,
   what TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT ''
+);
+
+-- Shared family documents: trips, quests, places, each person's favourites. The body is
+-- JSON. rev rises by one on every save; a save made from an older rev is refused.
+CREATE TABLE IF NOT EXISTS docs (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('trip', 'quest', 'place', 'favourites')),
+  body TEXT NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0
 );

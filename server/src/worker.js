@@ -5,6 +5,7 @@ import { Refused } from './util.js';
 import * as auth from './auth.js';
 import * as notices from './notices.js';
 import { runDue } from './reminders.js';
+import * as docs from './docs.js';
 
 const COOKIE = 'jp';
 const YEAR = 31536000;
@@ -63,6 +64,26 @@ export async function handle(request, env, now = Date.now()) {
     if (verb === 'ack' && method === 'POST') return json({ notice: await notices.ack(db, now, me, id) });
     if (verb === 'cancel' && method === 'POST') { await notices.cancel(db, now, me, id); return json({ ok: true }); }
     if (verb === 'needs' && needId && method === 'POST') return json({ notice: await notices.tick(db, now, me, id, needId, Boolean(body.done)) });
+  }
+  if (path === '/api/week' && method === 'GET') return json({ entries: await notices.listWeek(db, me, url.searchParams.get('from'), url.searchParams.get('to')) });
+  if (path === '/api/events' && method === 'POST') return json({ entry: await notices.createNotice(db, now, me, body, 'event') }, 201);
+  m = path.match(/^\/api\/events\/([0-9a-f]+)(\/cancel)?$/);
+  if (m && method === 'POST') {
+    if (m[2]) { await notices.cancelEvent(db, now, me, m[1]); return json({ ok: true }); }
+    return json({ entry: await notices.updateEvent(db, now, me, m[1], body) });
+  }
+
+  if (path === '/api/docs' && method === 'GET') return json({ docs: await docs.listDocs(db, (url.searchParams.get('kinds') || '').split(',').filter(Boolean)) });
+  m = path.match(/^\/api\/docs\/([A-Za-z0-9-]+)(\/remove)?$/);
+  if (m && method === 'POST') {
+    try {
+      if (m[2]) { await docs.removeDoc(db, now, me, m[1], body.rev); return json({ ok: true }); }
+      return json({ doc: await docs.saveDoc(db, now, me, m[1], body.kind, body.body, body.rev) });
+    } catch (e) {
+      // A refused save comes back with the other person's copy, so the phone can show it.
+      if (e instanceof Refused && e.status === 409) return json({ error: e.message, current: e.current }, 409);
+      throw e;
+    }
   }
   throw new Refused(404, 'Nothing here.');
 }

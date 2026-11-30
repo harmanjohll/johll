@@ -258,3 +258,126 @@ test('a reminder message says what, when in Singapore time, where and why', () =
   assert.match(msg.body, /School hall/);
   assert.equal(msg.why, 'Why: this is for you');
 });
+
+// Shared documents: trips, quests, places, favourites.
+const aTrip = (over = {}) => ({ id: 'trip-test', rev: 1, title: 'A test trip', from: '2027-03-10', to: '2027-03-15', people: ['H', 'K', 'A1', 'A2'], stops: [{ id: 'a', place: 'First town', from: '2027-03-10', to: '2027-03-12', stay: 'An inn', status: 'paid' }], legs: [], open: [], links: [], memories: [], ratings: {}, ...over });
+
+test('a trip saved on one phone is on every other phone, and on no stranger\'s', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  const saved = await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip(), rev: 0 } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.doc.rev, 1);
+  const seen = await p.call('GET', '/api/docs?kinds=trip', { cookie: who.A1 });
+  assert.equal(seen.data.docs.length, 1);
+  assert.equal(seen.data.docs[0].body.title, 'A test trip');
+  assert.equal(seen.data.docs[0].updatedBy, 'H');
+  assert.equal((await p.call('GET', '/api/docs', {})).status, 401);
+  assert.equal((await p.call('POST', '/api/docs/trip-test', { body: { kind: 'trip', body: aTrip(), rev: 1 } })).status, 401);
+});
+
+test('two phones cannot silently overwrite each other', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip(), rev: 0 } });
+  const k = await p.call('POST', '/api/docs/trip-test', { cookie: who.K, body: { kind: 'trip', body: aTrip({ title: 'Renamed by K' }), rev: 1 } });
+  assert.equal(k.data.doc.rev, 2);
+  const stale = await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip({ title: 'Renamed by H' }), rev: 1 } });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.current.body.title, 'Renamed by K', 'the refusal carries the other copy');
+  assert.equal(stale.data.current.rev, 2);
+  const again = await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip({ title: 'Merged' }), rev: 2 } });
+  assert.equal(again.data.doc.rev, 3);
+  assert.equal((await p.call('POST', '/api/docs/trip-test', { cookie: who.A1, body: { kind: 'trip', body: aTrip(), rev: 0 } })).status, 409, 'a "new" save cannot replace a live one');
+});
+
+test('what the portal refuses to keep is refused by the server too', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  const save = (id, kind, body) => p.call('POST', `/api/docs/${id}`, { cookie: who.H, body: { kind, body, rev: 0 } });
+  const withRef = aTrip(); withRef.stops[0].ref = 'ABC123';
+  const refused = await save('trip-test', 'trip', withRef);
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /booking references/);
+  assert.equal((await save('trip-other', 'trip', aTrip())).status, 400, 'the id must match');
+  assert.equal((await save('trip-test', 'trip', aTrip({ people: ['H', 'A name'] }))).status, 400);
+  assert.equal((await save('q1', 'quest', { title: 'Noodles', stops: [{ id: 's1', place: 'A stall', ratings: { H: 9 } }] })).status, 400);
+  assert.equal((await save('q1', 'quest', { title: 'Noodles', stops: [{ id: 's1', place: 'A stall', area: 'East', done: true, ratings: { H: 4 } }] })).status, 200);
+  assert.equal((await save('pl1', 'place', { where: 'By the sea', year: 2025, line: '' })).status, 200);
+  assert.equal((await save('pl2', 'place', { where: '', year: 2025 })).status, 400);
+  assert.equal((await save('x', 'secrets', {})).status, 400);
+  assert.equal((await save('big', 'place', { where: 'x', year: 2025, line: 'y'.repeat(70000) })).status, 413);
+});
+
+test('a removed trip is gone for everyone, and can be brought back', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip(), rev: 0 } });
+  assert.equal((await p.call('POST', '/api/docs/trip-test/remove', { cookie: who.K, body: { rev: 5 } })).status, 409);
+  assert.equal((await p.call('POST', '/api/docs/trip-test/remove', { cookie: who.K, body: { rev: 1 } })).status, 200);
+  assert.equal((await p.call('GET', '/api/docs', { cookie: who.A1 })).data.docs.length, 0);
+  const back = await p.call('POST', '/api/docs/trip-test', { cookie: who.H, body: { kind: 'trip', body: aTrip(), rev: 0 } });
+  assert.equal(back.status, 200);
+  assert.equal((await p.call('GET', '/api/docs', { cookie: who.A1 })).data.docs.length, 1);
+});
+
+test('favourites: each person keeps their own; a parent keeps them for the child with no phone', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  const fav = (cookie, owner, items, rev = 0) => p.call('POST', `/api/docs/fav-${owner}`, { cookie, body: { kind: 'favourites', body: { items }, rev } });
+  const one = [{ id: 'f1', category: 'Food', name: 'Noodles', line: 'With extra vinegar' }];
+  assert.equal((await fav(who.A1, 'A1', one)).status, 200);
+  assert.equal((await fav(who.H, 'A1', one, 1)).status, 400, 'a parent cannot rewrite a teenager\'s list');
+  assert.equal((await fav(who.A1, 'K', one)).status, 400);
+  assert.equal((await fav(who.K, 'A2', one)).status, 200, 'a parent keeps the list for the child with no phone');
+  assert.equal((await fav(who.A1, 'A2', one, 1)).status, 400);
+  assert.equal((await fav(who.A1, 'A1', [{ id: 'f2', name: '  ' }], 1)).status, 400);
+  assert.equal((await p.call('GET', '/api/docs?kinds=favourites', { cookie: who.H })).data.docs.length, 2, 'everyone sees everyone\'s');
+  assert.equal((await p.call('POST', '/api/docs/fav-A1/remove', { cookie: who.A1, body: { rev: 1 } })).status, 400);
+});
+
+// The family calendar.
+const entry = (over = {}) => ({ title: 'Piano', startsAt: '2027-01-07T16:00:00+08:00', endsAt: '2027-01-07T17:00:00+08:00', place: 'Music school', people: ['A2', 'K'], owner: 'K', ...over });
+
+test('a calendar entry is seen by the whole family, asks nobody to answer, and reminds those going', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  const made = await p.call('POST', '/api/events', { cookie: who.H, body: entry() });
+  assert.equal(made.status, 201);
+  assert.equal(made.data.entry.kind, 'event');
+  const week = (cookie) => p.call('GET', '/api/week?from=2027-01-04T00:00:00%2B08:00&to=2027-01-11T00:00:00%2B08:00', { cookie });
+  assert.equal((await week(who.A1)).data.entries.length, 1, 'even someone not going sees the family calendar');
+  assert.equal((await p.call('GET', '/api/notices', { cookie: who.K })).data.notices.length, 0, 'it is not a notice');
+  const kinds = p.env.DB.raw.prepare('SELECT member_id, kind FROM reminders ORDER BY kind').all().map((r) => `${r.member_id}:${r.kind}`);
+  assert.deepEqual(kinds, ['K:before', 'K:soon'], 'no "new" telling, no chase, and nothing to the child with no phone');
+  assert.equal((await p.call('POST', '/api/events', { cookie: who.H, body: entry({ endsAt: '2027-01-07T15:00:00+08:00' }) })).status, 400);
+  assert.equal((await p.call('GET', '/api/week?from=x&to=y', { cookie: who.H })).status, 400);
+  assert.equal((await p.call('GET', '/api/week?from=2027-01-04&to=2027-01-11', {})).status, 401);
+});
+
+test('a notice for two people stays out of the others\' calendar; one for all is in it', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  await p.call('POST', '/api/notices', { cookie: who.H, body: books({ people: ['H', 'K'], owner: 'H' }) });
+  await p.call('POST', '/api/notices', { cookie: who.H, body: books({ title: 'For everyone' }) });
+  const week = await p.call('GET', '/api/week?from=2027-01-04T00:00:00%2B08:00&to=2027-01-11T00:00:00%2B08:00', { cookie: who.A1 });
+  assert.deepEqual(week.data.entries.map((e) => e.title), ['For everyone']);
+});
+
+test('moving a calendar entry moves its reminders; cancelling stops them', async () => {
+  const p = portal();
+  const who = await p.everyone();
+  const id = (await p.call('POST', '/api/events', { cookie: who.H, body: entry() })).data.entry.id;
+  const moved = await p.call('POST', `/api/events/${id}`, { cookie: who.A1, body: { startsAt: '2027-01-08T10:00:00+08:00', endsAt: '2027-01-08T11:00:00+08:00', people: ['A1'] } });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.entry.startsAt, '2027-01-08T02:00:00.000Z');
+  assert.deepEqual(moved.data.entry.people, ['A1']);
+  const due = p.env.DB.raw.prepare("SELECT member_id, kind, due_at FROM reminders WHERE status = 'pending' ORDER BY kind").all();
+  assert.deepEqual(due.map((r) => `${r.member_id}:${r.kind}`), ['A1:before', 'A1:soon']);
+  assert.equal(due[1].due_at, '2027-01-08T01:00:00.000Z');
+  assert.equal((await p.call('POST', `/api/events/${id}/cancel`, { cookie: who.K })).status, 200);
+  assert.equal(p.env.DB.raw.prepare("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending'").get().n, 0);
+  assert.equal((await p.call('POST', `/api/events/${id}`, { cookie: who.K, body: { title: 'Back' } })).status, 404);
+  const n = (await p.call('POST', '/api/notices', { cookie: who.H, body: books() })).data.notice;
+  assert.equal((await p.call('POST', `/api/events/${n.id}`, { cookie: who.K, body: { title: 'Hijack' } })).status, 404, 'a notice cannot be edited as a calendar entry');
+});
